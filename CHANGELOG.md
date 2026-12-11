@@ -7,6 +7,7 @@ All notable changes to NockLock will be documented in this file.
 ### Security
 
 - Require Go 1.27.5 or newer to address GO-2026-7052, GO-2026-7051 and GO-2026-7049 in the Go toolchain.
+- Run `govulncheck ./...` in pull request and branch CI to detect reachable Go advisories.
 
 ## [1.1.2] - 2026-11-26
 
