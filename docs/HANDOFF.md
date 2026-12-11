@@ -6,6 +6,8 @@ No internal host names, personal names or absolute home paths: `scripts/check-pu
 
 ## What changed
 
+- 2026-12-11: The main test workflow now runs `govulncheck ./...` for code changes on pull requests and pushes to next and main, using the Go version from `go.mod`. A reachable Go advisory fails the test job. Local workflow wiring, change-detector tests, vet, formatting, content gates and the vulnerability scan passed.
+
 - 2026-12-11: Raised the source-build minimum to Go 1.27.5 for GO-2026-7052, GO-2026-7051 and GO-2026-7049. Workflows that read `go.mod` now select that floor; the source-build instructions match it. Go 1.27.4 refuses the module, while the Go 1.27.5 build, full Go suite, vulnerability scan, vet and Darwin cross-vet pass. The module does not require `golang.org/x/net`.
 
 - 2026-11-26: Cut v1.1.2 notes on next: the `[Unreleased]` entries moved under `[1.1.2] - 2026-11-26` unchanged, with a one-line summary added. Contents are in `CHANGELOG.md`; the #333 README fix shipped in v1.1.1. No contract golden or `docs/reference/cli.md` exit code changed since v1.1.1. Still open: promotion to main, tagging, publication, and the v1.1.1 to v1.1.2 run of `linux-release-acceptance.yml`, which takes only a published tag with a successful `release.yml` run.

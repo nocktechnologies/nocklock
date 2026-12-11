@@ -56,6 +56,12 @@ jobs:
         if: steps.changes.outputs.code == 'true'
         run: go build ./...
 
+      - name: govulncheck
+        if: steps.changes.outputs.code == 'true'
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+          "$(go env GOPATH)/bin/govulncheck" ./...
+
       # Cheap cross-check that the CLI still compiles for darwin. The macOS
       # enforcement job is PR-and-non-draft-only, so it does not guard pushes to
       # main or next; this step runs on every push and PR and catches a non-Linux
