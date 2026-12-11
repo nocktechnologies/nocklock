@@ -6,6 +6,8 @@ No internal host names, personal names or absolute home paths: `scripts/check-pu
 
 ## What changed
 
+- 2026-12-11: Raised the source-build minimum to Go 1.27.5 for GO-2026-7052, GO-2026-7051 and GO-2026-7049. Workflows that read `go.mod` now select that floor; the source-build instructions match it. Go 1.27.4 refuses the module, while the Go 1.27.5 build, full Go suite, vulnerability scan, vet and Darwin cross-vet pass. The module does not require `golang.org/x/net`.
+
 - 2026-11-26: Cut v1.1.2 notes on next: the `[Unreleased]` entries moved under `[1.1.2] - 2026-11-26` unchanged, with a one-line summary added. Contents are in `CHANGELOG.md`; the #333 README fix shipped in v1.1.1. No contract golden or `docs/reference/cli.md` exit code changed since v1.1.1. Still open: promotion to main, tagging, publication, and the v1.1.1 to v1.1.2 run of `linux-release-acceptance.yml`, which takes only a published tag with a successful `release.yml` run.
 
 - 2026-11-24: The proxy now retains the latest committed look-back trigger's ID and timestamp for its live session. If log pruning removes the row, or leaves only an older trigger, denials still cite the committed ID; finite `within` rules still expire on the original timestamp. Focused proxy tests cover pruning, an older surviving row, expiry and a clean new session. Prune still re-chains surviving audit rows.
