@@ -6,7 +6,7 @@ No internal host names, personal names or absolute home paths: `scripts/check-pu
 
 ## What changed
 
-- 2026-12-11: The main test workflow now runs `govulncheck ./...` for code changes on pull requests and pushes to next and main, using the Go version from `go.mod`. A reachable Go advisory fails the test job. Local workflow wiring, change-detector tests, vet, formatting, content gates and the vulnerability scan passed.
+- 2026-12-11: The main test workflow now runs `govulncheck ./...` (Linux and darwin builds) for code changes on pull requests and pushes to next and main, using the Go version from `go.mod`. A reachable Go advisory fails the test job. Local workflow wiring, change-detector tests, vet, formatting, content gates and the vulnerability scan passed.
 
 - 2026-12-11: Raised the source-build minimum to Go 1.27.5 for GO-2026-7052, GO-2026-7051 and GO-2026-7049. Workflows that read `go.mod` now select that floor; the source-build instructions match it. Go 1.27.4 refuses the module, while the Go 1.27.5 build, full Go suite, vulnerability scan, vet and Darwin cross-vet pass. The module does not require `golang.org/x/net`.
 
