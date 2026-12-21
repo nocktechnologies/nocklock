@@ -10,7 +10,7 @@ NockLock 1.1.3 is a security patch: binaries are built with Go 1.27.5, which fix
 
 ### Security
 
-- Require Go 1.27.5 or newer to build NockLock (#340). Source builds with an older toolchain are refused; upgrade Go before building.
+- Require Go 1.27.5 or newer to build NockLock (#340). go.mod now requires Go 1.27.5, so an older toolchain (Go 1.21 or later) downloads Go 1.27.5 automatically under the default `GOTOOLCHAIN=auto`, or refuses to build when toolchain downloads are off (`GOTOOLCHAIN=local`).
 - GO-2026-7052 (`net/http/httputil`, HTTP/2): excessive CPU usage in `ReverseProxy` when forwarding many trailers. Fixed by Go 1.27.5.
 - GO-2026-7051 (`net/http`): excessive CPU consumption in IDNA processing. Fixed by Go 1.27.5.
 - GO-2026-7049 (`net/http`): an HTTPS proxy HTTP/2 connection pooled under the target authority. Fixed by Go 1.27.5.
@@ -19,7 +19,7 @@ NockLock 1.1.3 is a security patch: binaries are built with Go 1.27.5, which fix
 
 ### Changed
 
-- CI runs `govulncheck ./...` for Linux and darwin builds on pull requests and pushes to next and main that change code; a reachable Go advisory fails the test job (#341).
+- CI runs `govulncheck ./...` for Linux and darwin builds on code-changing pull requests and on every push to next and main; a reachable Go advisory fails the test job (#341).
 
 ### Dependencies
 
