@@ -4,10 +4,27 @@ All notable changes to NockLock will be documented in this file.
 
 ## [Unreleased]
 
+## [1.1.3] - 2026-12-21
+
+NockLock 1.1.3 is a security patch: binaries are built with Go 1.27.5, which fixes five Go standard-library advisories reachable from NockLock. v1.1.2 binaries were built with go1.27.4.
+
 ### Security
 
-- Require Go 1.27.5 or newer to address GO-2026-7052, GO-2026-7051 and GO-2026-7049 in the Go toolchain.
-- Run `govulncheck ./...` in pull request and branch CI to detect reachable Go advisories.
+- Require Go 1.27.5 or newer to build NockLock (#340). go.mod now requires Go 1.27.5, so an older toolchain (Go 1.21 or later) downloads Go 1.27.5 automatically under the default `GOTOOLCHAIN=auto`, or refuses to build when toolchain downloads are off (`GOTOOLCHAIN=local`).
+- GO-2026-7052 (`net/http/httputil`, HTTP/2): excessive CPU usage in `ReverseProxy` when forwarding many trailers. Fixed by Go 1.27.5.
+- GO-2026-7051 (`net/http`): excessive CPU consumption in IDNA processing. Fixed by Go 1.27.5.
+- GO-2026-7049 (`net/http`): an HTTPS proxy HTTP/2 connection pooled under the target authority. Fixed by Go 1.27.5.
+- GO-2026-7038 (`encoding/json`): excessive memory consumption from unused JSON errors in decoding. Fixed by Go 1.27.5.
+- GO-2026-7037 (`mime/multipart`, `net/http`, `net/http/httputil`): excessive allocations in media type parsing. Fixed by Go 1.27.5.
+
+### Changed
+
+- CI runs `govulncheck ./...` for Linux and darwin builds on code-changing pull requests and on every push to next and main; a reachable Go advisory fails the test job (#341).
+
+### Dependencies
+
+- Bump `modernc.org/sqlite` from 1.62.0 to 1.64.0 (#338, #339).
+- Bump `golang.org/x/sys` from 0.50.0 to 0.51.0 (#342).
 
 ## [1.1.2] - 2026-11-26
 
