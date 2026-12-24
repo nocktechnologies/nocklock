@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -384,5 +386,58 @@ func TestWrapPrintsClosingLine(t *testing.T) {
 				t.Errorf("closing line printed for a run without session_end:\n%s", stderr.String())
 			}
 		})
+	}
+}
+
+// A stderr whose reader closes while the child runs must not let SIGPIPE from
+// the closing line replace the child's exit code. It runs in a subprocess: the
+// signal kills the process.
+func TestWrapClosingLineKeepsExitCodeOnClosedStderr(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_STATE_HOME", trustedStateRoot(t))
+	projectRoot := resolvedTempDir(t)
+	db := filepath.Join(projectRoot, "fresh", config.Dir, "events.db")
+	writeTestConfig(t, projectRoot, fmt.Sprintf("[filesystem]\nroot = \"\"\n\n[network]\nallow_all = true\n\n[syscall]\nenforcement = \"off\"\n\n[logging]\ndb = %q\n", db))
+	started := filepath.Join(projectRoot, "started")
+	release := filepath.Join(projectRoot, "release")
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The child signals that it runs, then waits until the reader is gone.
+	script := `: > "$0"; while [ ! -e "$1" ]; do sleep 0.01; done; exit 3`
+	cmd := exec.Command(exe, contractExecuteArg, "wrap", "--", "/bin/sh", "-c", script, started, release)
+	cmd.Dir = projectRoot
+	cmd.Stderr = w
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			t.Fatal("child did not start")
+		}
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = cmd.Wait()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		t.Fatalf("wrap returned %v, want exit 3", err)
+	}
+	if got := exitErr.ExitCode(); got != 3 {
+		t.Fatalf("wrap exited %d (%v), want 3", got, exitErr)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -1329,6 +1330,9 @@ func writeRunSummary(w io.Writer, logger *logging.Logger, sessionID string) {
 	if err != nil {
 		return
 	}
+	// The child has ended. A stderr whose reader is gone must not let SIGPIPE
+	// kill wrap here and replace the child's exit code.
+	signal.Ignore(syscall.SIGPIPE)
 	var parts []string
 	for _, c := range []struct {
 		n           int
