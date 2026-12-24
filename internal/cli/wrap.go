@@ -1335,7 +1335,7 @@ func writeRunSummary(w io.Writer, logger *logging.Logger, sessionID string) {
 		one, plural string
 	}{
 		{s.ByType[logging.EventFileBlocked], "blocked file access", "blocked file accesses"},
-		{s.ByType[logging.EventNetworkBlocked], "blocked site", "blocked sites"},
+		{s.ByType[logging.EventNetworkBlocked], "blocked site request", "blocked site requests"},
 	} {
 		switch {
 		case c.n == 1:
@@ -1348,7 +1348,7 @@ func writeRunSummary(w io.Writer, logger *logging.Logger, sessionID string) {
 		fmt.Fprintln(w, "NockLock: this run recorded no blocked file or site.")
 		return
 	}
-	fmt.Fprintf(w, "NockLock: this run recorded %s. See: nocklock log --blocked --session %s\n", strings.Join(parts, " and "), shortSessionID(sessionID))
+	fmt.Fprintf(w, "NockLock: this run recorded %s. See: nocklock log --blocked --session %s\n", strings.Join(parts, " and "), sessionID)
 }
 
 // closeRunEligible reports whether a run that has started should receive its

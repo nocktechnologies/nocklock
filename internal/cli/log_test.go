@@ -20,8 +20,8 @@ import (
 
 const (
 	logTestSession   = "a46f3516-1c2d-4e5f-8a9b-0c1d2e3f4a5b"
-	logTestTwinOne   = "bbbbbbbb-0000-4000-8000-000000000001"
-	logTestTwinTwo   = "bbbbbbbb-0000-4000-8000-000000000002"
+	logTestTwinOne   = "bbbbbbbb-1000-4000-8000-000000000001"
+	logTestTwinTwo   = "bbbbbbbb-2000-4000-8000-000000000002"
 	logTestNoEvents  = "cccccccc-0000-4000-8000-000000000000"
 	logTestKeychain  = "mach-lookup com.apple.SecurityServer"
 	logTestPreflight = `preflight {"safe":false}`
@@ -137,11 +137,35 @@ func TestLogSessionUnknownAndAmbiguousIDStart(t *testing.T) {
 			!strings.Contains(err.Error(), logTestTwinOne) || !strings.Contains(err.Error(), logTestTwinTwo) {
 			t.Errorf("%v ambiguous: out %q, err %v (exit %d)", mode, out, err, exitCode(err))
 		}
-		// One more character picks one twin.
-		out, err = runLog(t, append([]string{"--session", logTestTwinTwo[:len(logTestTwinTwo)-1] + "2"}, mode...)...)
-		if err != nil || out == "" {
-			t.Errorf("%v full twin id: out %q, err %v", mode, out, err)
+		// A start past the shared eight characters, short of the full ID,
+		// picks one twin.
+		out, err = runLog(t, append([]string{"--session", logTestTwinTwo[:10]}, mode...)...)
+		if err != nil || strings.Contains(out, "/one") || !(strings.Contains(out, "/two") || strings.Contains(out, "Total events: 1")) {
+			t.Errorf("%v twin start %s: out %q, err %v", mode, logTestTwinTwo[:10], out, err)
 		}
+	}
+}
+
+func TestLogSessionIDStartWithoutDatabase(t *testing.T) {
+	project, _ := writeProjectConfig(t, `db = ".nock/events.db"`)
+	withWorkingDir(t, project)
+	if _, err := os.Stat(resolvedAuditDB(t, project)); !os.IsNotExist(err) {
+		t.Fatalf("test setup: the event database exists or cannot be checked: %v", err)
+	}
+	for _, mode := range [][]string{nil, {"--json"}, {"--stats"}} {
+		out, err := runLog(t, append([]string{"--session", "deadbeef"}, mode...)...)
+		if err == nil || !strings.Contains(err.Error(), "no session starts with deadbeef") || exitCode(err) != 1 || out != "" {
+			t.Errorf("%v unknown start: out %q, err %v (exit %d)", mode, out, err, exitCode(err))
+		}
+		for _, id := range []string{"", logTestSession[:7], logTestSession} {
+			out, err := runLog(t, append([]string{"--session", id}, mode...)...)
+			if err != nil || !strings.Contains(out, "No fence events recorded") {
+				t.Errorf("%v id %q: out %q, err %v; want the empty-log answer", mode, id, out, err)
+			}
+		}
+	}
+	if _, err := os.Stat(resolvedAuditDB(t, project)); !os.IsNotExist(err) {
+		t.Errorf("log created the event database: %v", err)
 	}
 }
 
@@ -194,7 +218,7 @@ func TestLogBlockedCollapsesVariableRows(t *testing.T) {
 		"  file_blocked: open /etc/shadow",
 		"  secret_blocked: " + logTestKeychain,
 		"  secret_blocked: " + logTestPreflight,
-		"  secret_blocked: 4 environment variables kept from the agent; on your block list: DEMO_API_TOKEN, GITHUB_TOKEN; the other 2 are not on the pass list (nocklock log --all lists them)",
+		"  secret_blocked: 4 environment variables kept from the agent; on your block list: DEMO_API_TOKEN, GITHUB_TOKEN; the other 2 are not on your block list (nocklock log --all lists them)",
 	}
 	if got := lines(out); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("default listing:\n%s\nwant rows:\n%s", out, strings.Join(want, "\n"))
@@ -229,21 +253,28 @@ func TestLogBlockedCollapsesVariableRows(t *testing.T) {
 func TestWriteEnvBlockedLineWording(t *testing.T) {
 	for _, tc := range []struct {
 		names, block []string
+		noFence      bool
 		want         string
 	}{
-		{[]string{"PWD", "HOME"}, []string{"*TOKEN*"}, "2 environment variables kept from the agent; they are not on the pass list"},
-		{[]string{"PWD"}, nil, "1 environment variable kept from the agent; it is not on the pass list"},
-		{[]string{"GITHUB_TOKEN"}, []string{"*token*"}, "1 environment variable kept from the agent; on your block list: GITHUB_TOKEN ("},
-		{[]string{"GITHUB_TOKEN", "PWD"}, []string{"*TOKEN*"}, "on your block list: GITHUB_TOKEN; the other 1 is not on the pass list"},
+		{names: []string{"PWD", "HOME"}, block: []string{"*TOKEN*"}, want: "2 environment variables kept from the agent; none is on your block list"},
+		{names: []string{"PWD"}, want: "1 environment variable kept from the agent; it is not on your block list"},
+		{names: []string{"GITHUB_TOKEN"}, block: []string{"*token*"}, want: "1 environment variable kept from the agent; on your block list: GITHUB_TOKEN"},
+		{names: []string{"GITHUB_TOKEN", "PWD"}, block: []string{"*TOKEN*"}, want: "2 environment variables kept from the agent; on your block list: GITHUB_TOKEN; the other 1 is not on your block list"},
+		{names: []string{"GITHUB_TOKEN", "PWD", "HOME"}, block: []string{"*TOKEN*"}, want: "3 environment variables kept from the agent; on your block list: GITHUB_TOKEN; the other 2 are not on your block list"},
+		{names: []string{"GITHUB_TOKEN", "PWD"}, noFence: true, want: "2 environment variables kept from the agent"},
+		{names: []string{"PWD"}, noFence: true, want: "1 environment variable kept from the agent"},
 	} {
-		fence, err := secrets.NewFence(nil, tc.block)
-		if err != nil {
-			t.Fatal(err)
+		var fence *secrets.Fence
+		if !tc.noFence {
+			var err error
+			if fence, err = secrets.NewFence(nil, tc.block); err != nil {
+				t.Fatal(err)
+			}
 		}
 		var out bytes.Buffer
 		writeEnvBlockedLine(&out, tc.names, fence)
-		if !strings.Contains(out.String(), tc.want) || !strings.HasSuffix(out.String(), " (nocklock log --all lists them)\n") {
-			t.Errorf("names %v block %v: %q, want it to contain %q", tc.names, tc.block, out.String(), tc.want)
+		if want := "  secret_blocked: " + tc.want + " (nocklock log --all lists them)\n"; out.String() != want {
+			t.Errorf("names %v block %v nil fence %v: %q, want %q", tc.names, tc.block, tc.noFence, out.String(), want)
 		}
 	}
 }
@@ -255,9 +286,13 @@ func TestWriteRunSummary(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := logger.Log(logging.Event{Timestamp: time.Now(), EventType: logging.EventNetworkBlocked, Category: "network", Detail: "evil.example:443", Blocked: true, SessionID: logTestTwinTwo}); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct{ session, want string }{
-		{logTestSession, "NockLock: this run recorded 3 blocked file accesses and 1 blocked site. See: nocklock log --blocked --session a46f3516\n"},
-		{logTestTwinOne, "NockLock: this run recorded 1 blocked file access. See: nocklock log --blocked --session bbbbbbbb\n"},
+		{logTestSession, "NockLock: this run recorded 3 blocked file accesses and 1 blocked site request. See: nocklock log --blocked --session " + logTestSession + "\n"},
+		{logTestTwinOne, "NockLock: this run recorded 1 blocked file access. See: nocklock log --blocked --session " + logTestTwinOne + "\n"},
+		{logTestTwinTwo, "NockLock: this run recorded 1 blocked file access and 1 blocked site request. See: nocklock log --blocked --session " + logTestTwinTwo + "\n"},
 		{logTestNoEvents, "NockLock: this run recorded no blocked file or site.\n"},
 	} {
 		var out bytes.Buffer
