@@ -68,7 +68,7 @@ func (fsys interposerFilesystem) inspect(path string, info os.FileInfo) (interpo
 		// regular file keeps the permission advice.
 		fix := "remove group/world write permission"
 		if mode.IsDir() && mode&os.ModeSticky != 0 {
-			fix = "install the library outside that directory"
+			fix = "move the library out of that directory"
 		}
 		return interposerNode{}, fmt.Errorf("%q is group/world-writable (mode %04o); %s", path, mode.Perm(), fix)
 	}
