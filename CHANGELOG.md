@@ -12,6 +12,7 @@ All notable changes to NockLock will be documented in this file.
 ### Changed
 
 - The `log` text listing prints a session's blocked environment variable rows as one line, naming the variables that match `secrets.block` and counting the others as not on the block list. Keychain denials and preflight scan rows keep their own lines; `--json`, `--stats` and the footer totals are unchanged.
+- The `log` text listing prints a Linux `file_blocked` row as one line: the path, the operation and reason, and the program that connected when its executable was observed, for example `file_blocked: /srv/app/private.txt (open, outside allowed directory) by /usr/bin/curl`, instead of the collector's JSON report. macOS rows, other details and JSON that does not decode print as before. `--all` prints the raw row; `--json`, `--stats`, the footer totals and the stored row are unchanged.
 
 ### Fixed
 
