@@ -2,6 +2,7 @@ package network
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -242,13 +243,18 @@ func (p *ProxyServer) checkedDial(ctx context.Context, network, addr string) (ne
 		}
 		ips = append(ips, ip)
 	}
+	if len(ips) == 0 {
+		return nil, fmt.Errorf("NockLock: DNS answer for %q holds no usable address", host)
+	}
+	var dialErrs []error
 	for _, ip := range ips {
 		conn, dialErr := dialAddr(ctx, network, net.JoinHostPort(ip.String(), port))
 		if dialErr == nil {
 			return conn, nil
 		}
+		dialErrs = append(dialErrs, dialErr)
 	}
-	return nil, fmt.Errorf("NockLock: could not connect to %q: all resolved addresses failed", host)
+	return nil, fmt.Errorf("NockLock: could not connect to %q: all resolved addresses failed: %w", host, errors.Join(dialErrs...))
 }
 
 // Start binds to 127.0.0.1:0 (OS assigns the port) and begins serving.

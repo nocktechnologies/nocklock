@@ -2,9 +2,11 @@ package network
 
 import (
 	"context"
+	"errors"
 	"net"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -13,12 +15,14 @@ import (
 )
 
 // scriptedNet stands in for DNS and the network: each lookup returns the next
-// scripted answer, and each dial records the address and succeeds over a pipe.
+// scripted answer, and each dial records the address and succeeds over a pipe,
+// or fails with dialErrs[addr] when one is set.
 type scriptedNet struct {
-	mu      sync.Mutex
-	answers [][]string
-	lookups int
-	dialed  []string
+	mu       sync.Mutex
+	answers  [][]string
+	dialErrs map[string]error
+	lookups  int
+	dialed   []string
 }
 
 func (s *scriptedNet) resolve(_ context.Context, _ string) ([]string, error) {
@@ -32,7 +36,11 @@ func (s *scriptedNet) resolve(_ context.Context, _ string) ([]string, error) {
 func (s *scriptedNet) dial(_ context.Context, _, addr string) (net.Conn, error) {
 	s.mu.Lock()
 	s.dialed = append(s.dialed, addr)
+	dialErr := s.dialErrs[addr]
 	s.mu.Unlock()
+	if dialErr != nil {
+		return nil, dialErr
+	}
 	client, server := net.Pipe()
 	go func() { _ = server.Close() }()
 	return client, nil
@@ -178,5 +186,53 @@ func TestCheckedDialBlockedAddressWriteFailureIsReported(t *testing.T) {
 	}
 	if sink.count() != 1 {
 		t.Fatalf("reported failures = %d, want 1", sink.count())
+	}
+}
+
+// When every checked address fails to dial, the error wraps each dial's own
+// error, and each address is dialed once.
+func TestCheckedDialJoinsEveryDialError(t *testing.T) {
+	errFirst := errors.New("first address refused")
+	errSecond := errors.New("second address unreachable")
+	p := NewProxyServer(config.NetworkConfig{Allow: []string{"target.com"}}, nil, "sess-checked-dial")
+	fake := &scriptedNet{
+		answers:  [][]string{{"140.82.114.3", "140.82.114.4"}},
+		dialErrs: map[string]error{"140.82.114.3:443": errFirst, "140.82.114.4:443": errSecond},
+	}
+	p.resolve = fake.resolve
+	p.dialAddr = fake.dial
+	conn, err := p.dial(t.Context(), "tcp", "target.com:443")
+	if err == nil {
+		conn.Close()
+		t.Fatal("dial with every address failing connected, want an error")
+	}
+	if !errors.Is(err, errFirst) || !errors.Is(err, errSecond) {
+		t.Fatalf("error = %v, want it to wrap both dial errors", err)
+	}
+	if want := `NockLock: could not connect to "target.com": all resolved addresses failed`; !strings.HasPrefix(err.Error(), want) {
+		t.Fatalf("error = %q, want prefix %q", err, want)
+	}
+	if want := []string{"140.82.114.3:443", "140.82.114.4:443"}; !slices.Equal(fake.dialedAddrs(), want) {
+		t.Fatalf("dialed addresses = %v, want %v", fake.dialedAddrs(), want)
+	}
+}
+
+// A DNS answer with no address that parses as an IP is refused before any
+// dial, with an error that names the host.
+func TestCheckedDialRefusesAnswerWithNoUsableAddress(t *testing.T) {
+	p := NewProxyServer(config.NetworkConfig{Allow: []string{"target.com"}}, nil, "sess-checked-dial")
+	fake := &scriptedNet{answers: [][]string{{"fe80::1%eth0"}}}
+	p.resolve = fake.resolve
+	p.dialAddr = fake.dial
+	conn, err := p.dial(t.Context(), "tcp", "target.com:443")
+	if err == nil {
+		conn.Close()
+		t.Fatal("dial with no usable address connected, want an error")
+	}
+	if want := `NockLock: DNS answer for "target.com" holds no usable address`; err.Error() != want {
+		t.Fatalf("error = %q, want %q", err, want)
+	}
+	if got := fake.dialedAddrs(); len(got) != 0 {
+		t.Fatalf("dialed addresses = %v, want none", got)
 	}
 }
