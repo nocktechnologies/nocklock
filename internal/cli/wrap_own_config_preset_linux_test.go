@@ -119,7 +119,8 @@ allow = ["`+grant+`"]
 // grant, then runs wrap with the default policy. The library loads (no
 // "cannot be preloaded"), so a read outside the root is recorded as a signed
 // file_blocked row, while a sibling of the library in the same folder stays
-// denied through the interposer and through Landlock alone (env -u LD_PRELOAD).
+// denied through the interposer and through Landlock alone (env -u LD_PRELOAD),
+// after the same env -u LD_PRELOAD cat reads an allowed file in the project.
 // The run fails with the library grant removed: ld.so skips the preload.
 func TestWrapOwnConfigPresetLibraryInHomeFolder(t *testing.T) {
 	requirePresetUnprivileged(t)
@@ -153,6 +154,10 @@ func TestWrapOwnConfigPresetLibraryInHomeFolder(t *testing.T) {
 			t.Fatalf("write %s: %v", p, err)
 		}
 	}
+	allowed := filepath.Join(repo, "allowed.txt")
+	if err := os.WriteFile(allowed, []byte("ALLOWED_READ_OK\n"), 0o600); err != nil {
+		t.Fatalf("write %s: %v", allowed, err)
+	}
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
 	writeTestConfig(t, repo, `[project]
@@ -161,17 +166,20 @@ name = "library-in-home-folder"
 
 	const proof = `if cat "$1"; then exit 10; fi
 if cat "$2"; then exit 11; fi
+env -u LD_PRELOAD cat "$3" || exit 13
 if env -u LD_PRELOAD cat "$2"; then exit 12; fi
 echo LIBRARY_HOME_PROOF_OK`
-	cmd := exec.Command(staged, "wrap", "--", "/bin/sh", "-c", proof, "library-home-proof", outside, sibling)
+	cmd := exec.Command(staged, "wrap", "--", "/bin/sh", "-c", proof, "library-home-proof", outside, sibling, allowed)
 	cmd.Dir = repo
 	cmd.Env = os.Environ()
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("library-in-home-folder proof failed: %v\n%s", err, out)
 	}
-	if !strings.Contains(string(out), "LIBRARY_HOME_PROOF_OK") {
-		t.Fatalf("wrapped proof output missing LIBRARY_HOME_PROOF_OK:\n%s", out)
+	for _, want := range []string{"ALLOWED_READ_OK", "LIBRARY_HOME_PROOF_OK"} {
+		if !strings.Contains(string(out), want) {
+			t.Fatalf("wrapped proof output missing %s:\n%s", want, out)
+		}
 	}
 	for _, leak := range []string{"cannot be preloaded", "canary-"} {
 		if strings.Contains(string(out), leak) {
