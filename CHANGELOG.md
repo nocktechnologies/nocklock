@@ -4,6 +4,10 @@ All notable changes to NockLock will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- macOS: a wrapped command that touches nothing forbidden now ends with "NockLock: this run recorded no blocked file or site." Before, every run with `filesystem.root` set (the default config sets it) reported 1 blocked file access, because the Seatbelt write rules denied the `/dev/dtracehelper` open that macOS makes when a program starts.
+
 ## [1.2.0] - 2026-12-24
 
 NockLock 1.2.0 shows you what the fence stopped. When a run ends, `wrap` prints one line with the number of blocked file accesses and blocked site requests it recorded, and the command that lists them. The log now reads as plain lines instead of JSON and one row per variable.
