@@ -8,9 +8,10 @@ See the [setup guide](docs/setup.md), [CLI reference](docs/reference/cli.md), or
 
 ## See what it stopped
 
-Put `nocklock wrap --` in front of a command. This one reads a file outside the project, calls a site that is not on the allowlist and looks for a token:
+Put `nocklock wrap --` in front of a command. This one reads a file outside the project, calls a site that is not on the allowlist and looks for a token that is set in your shell:
 
 ```console
+$ export DEMO_API_TOKEN=example
 $ nocklock wrap -- sh -c 'cat ~/notes/private.txt; curl -sS https://example.com; test -n "$DEMO_API_TOKEN" || echo "no token"'
 cat: /home/you/notes/private.txt: Permission denied
 curl: (56) CONNECT tunnel failed, response 403
@@ -27,7 +28,7 @@ $ nocklock log --blocked --session 27100f58
   secret_blocked: 1 environment variable kept from the agent; on your block list: DEMO_API_TOKEN (add --all to list it)
 ```
 
-This run is on Linux with the default config. The startup lines, the listing's header and footer, and six file rows are left out; those six are curl and its libraries looking for their own settings. On macOS the messages differ, and reads outside the project are allowed by default except for credential paths such as `~/.ssh`. The log does not see every attempt, so it says what was recorded, not everything that was tried.
+This run is on Linux with the default config and an almost empty environment, so your variable count will be higher. The startup lines, the listing's header and footer, and six file rows are left out; those six are curl and its libraries looking for their own settings. On macOS the messages differ, and reads outside the project are allowed by default except for credential paths such as `~/.ssh`. The log does not see every attempt, so it says what was recorded, not everything that was tried.
 
 ## Why NockLock
 
