@@ -282,16 +282,15 @@ func TestLogBlockedCollapsesVariableRows(t *testing.T) {
 }
 
 // fileReportDetail returns a Linux file_blocked detail as the collector
-// writes it, with the given report values and connection_peer executable.
-func fileReportDetail(path, operation, reason, executable string) string {
+// writes it, with the given report values and an observed program.
+func fileReportDetail(path, operation, reason string) string {
 	quote := func(s string) string {
 		b, _ := json.Marshal(s)
 		return string(b)
 	}
 	return `{"version":1,"report":{"type":"fs","action":"blocked","path":` + quote(path) +
 		`,"operation":` + quote(operation) + `,"reason":` + quote(reason) +
-		`,"timestamp":"t"},"connection_peer":{"credentials_status":"captured","credentials":{"pid":7,"uid":1000,"gid":1000},"executable":` +
-		executable + `}}`
+		`,"timestamp":"t"},"connection_peer":{"credentials_status":"captured","credentials":{"pid":7,"uid":1000,"gid":1000},"executable":{"status":"observed","path":"/usr/bin/curl"}}}`
 }
 
 func TestLogFileBlockedReadsAsOneLine(t *testing.T) {
@@ -302,16 +301,15 @@ func TestLogFileBlockedReadsAsOneLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { logger.Close() })
-	observed := fileReportDetail("/srv/app/private.txt", "open", "outside allowed directory", `{"status":"observed","path":"/usr/bin/curl"}`)
-	unavailable := fileReportDetail("/etc/shadow", "open", "", `{"status":"unavailable"}`)
-	bare := fileReportDetail("/srv/bare", "", "", `{"status":"credentials_unavailable"}`)
-	escape := fileReportDetail("/tmp/a\x1b[31mb", "open", "denied", `{"status":"unavailable"}`)
-	backspace := fileReportDetail("/tmp/real\bfake", "open", "denied", `{"status":"observed","path":"/usr/bin/cat"}`)
-	zeroWidth := fileReportDetail("/tmp/a\u200bb", "open", "denied", `{"status":"unavailable"}`)
-	fakePeerPath := fileReportDetail("/etc/shadow (open, denied) by /usr/bin/trusted", "", "", `{"status":"unavailable"}`)
-	fakePeerReason := fileReportDetail("/etc/shadow", "open", "denied) by /usr/bin/trusted (", `{"status":"unavailable"}`)
-	spaced := fileReportDetail("/srv/my notes.txt", "open", "denied", `{"status":"unavailable"}`)
-	accented := fileReportDetail("/srv/café/résumé.txt", "open", "denied", `{"status":"unavailable"}`)
+	full := fileReportDetail("/home/me/notes/private.txt", "open", "outside allowed directory")
+	noReason := fileReportDetail("/etc/shadow", "open", "")
+	bare := fileReportDetail("/srv/bare", "", "")
+	escape := fileReportDetail("/tmp/a\x1b[31mb", "open", "denied")
+	backspace := fileReportDetail("/tmp/real\bfake", "open", "denied")
+	zeroWidth := fileReportDetail("/tmp/a\u200bb", "open", "denied")
+	spaced := fileReportDetail("/srv/my notes.txt", "open", "denied")
+	accented := fileReportDetail("/srv/café/résumé.txt", "open", "denied")
+	byName := fileReportDetail("/srv/Notes by Kevin.txt", "open", "denied")
 	undecodable := `{"version":1,"report":{"path":"/cut"`
 	macOS := "file-read-data /Users/me/.ssh/id_rsa"
 	legacy := "op=open path=/old reason=denied path"
@@ -320,21 +318,20 @@ func TestLogFileBlockedReadsAsOneLine(t *testing.T) {
 		cat    string
 		detail string
 	}{
-		{logging.EventFileBlocked, "filesystem", observed},
-		{logging.EventFileBlocked, "filesystem", unavailable},
+		{logging.EventFileBlocked, "filesystem", full},
+		{logging.EventFileBlocked, "filesystem", noReason},
 		{logging.EventFileBlocked, "filesystem", bare},
 		{logging.EventFileBlocked, "filesystem", escape},
 		{logging.EventFileBlocked, "filesystem", backspace},
 		{logging.EventFileBlocked, "filesystem", zeroWidth},
-		{logging.EventFileBlocked, "filesystem", fakePeerPath},
-		{logging.EventFileBlocked, "filesystem", fakePeerReason},
 		{logging.EventFileBlocked, "filesystem", spaced},
 		{logging.EventFileBlocked, "filesystem", accented},
+		{logging.EventFileBlocked, "filesystem", byName},
 		{logging.EventFileBlocked, "filesystem", undecodable},
 		{logging.EventFileBlocked, "filesystem", macOS},
 		{logging.EventFileBlocked, "filesystem", legacy},
 		// Only file_blocked rows are read as reports.
-		{logging.EventNetworkBlocked, "network", observed},
+		{logging.EventNetworkBlocked, "network", full},
 	}
 	base := time.Now().Add(-time.Hour)
 	for i, r := range rows {
@@ -348,7 +345,7 @@ func TestLogFileBlockedReadsAsOneLine(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.HasSuffix(out, "Total: 14 event(s) across 1 session(s), 14 blocked, 0 passed\n") {
+		if !strings.HasSuffix(out, "Total: 13 event(s) across 1 session(s), 13 blocked, 0 passed\n") {
 			t.Errorf("footer changed:\n%s", out)
 		}
 		var got []string
@@ -361,23 +358,21 @@ func TestLogFileBlockedReadsAsOneLine(t *testing.T) {
 	}
 
 	want := []string{
-		"  network_blocked: " + observed,
+		"  network_blocked: " + full,
 		"  file_blocked: " + legacy,
 		"  file_blocked: " + macOS,
 		"  file_blocked: " + undecodable,
-		// A normal space and accented letters print as the one line.
+		// A normal space, accented letters and " by " print as the one line.
+		"  file_blocked: /srv/Notes by Kevin.txt (open, denied)",
 		"  file_blocked: /srv/café/résumé.txt (open, denied)",
 		"  file_blocked: /srv/my notes.txt (open, denied)",
-		// " by " in the path or reason could fake the executable: raw.
-		"  file_blocked: " + fakePeerReason,
-		"  file_blocked: " + fakePeerPath,
 		// A rune unicode.IsPrint rejects prints the raw row.
 		"  file_blocked: " + zeroWidth,
 		"  file_blocked: " + backspace,
 		"  file_blocked: " + escape,
 		"  file_blocked: /srv/bare",
 		"  file_blocked: /etc/shadow (open)",
-		"  file_blocked: /srv/app/private.txt (open, outside allowed directory) by /usr/bin/curl",
+		"  file_blocked: /home/me/notes/private.txt (open, outside allowed directory)",
 	}
 	if got := listed("--blocked"); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("listing:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
