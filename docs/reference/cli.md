@@ -109,7 +109,7 @@ result. A neutral `unclosed` run fails only when `--require-closed` is set (then
 extent is complete.
 
 ## Exit codes
-Exit codes travel as `exitCodeError` and `Execute()` calls `os.Exit` once (`root.go`). Any other error prints to stderr and exits `1` (`root.go`). Before any command runs, `Execute()` acquires the installation lease; if a managed installation is unavailable (for example, a stale binary after an upgrade), every command prints `NockLock: installation unavailable:` and exits `2` (`root.go`, `install_lease_linux.go`).
+Exit codes travel as `exitCodeError` and `Execute()` calls `os.Exit` once (`root.go`). Any other error prints its reason once to stderr and exits `1`: cobra's `Error: <reason>` line, or the bare error when the command silences cobra (`root.go`). Before any command runs, `Execute()` acquires the installation lease; if a managed installation is unavailable (for example, a stale binary after an upgrade), every command prints `NockLock: installation unavailable:` and exits `2` (`root.go`, `install_lease_linux.go`).
 
 | Code | Meaning | Where |
 |---|---|---|

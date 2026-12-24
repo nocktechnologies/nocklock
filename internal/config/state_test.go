@@ -353,6 +353,33 @@ func TestEnsureAuditStateDirRejectsWorldWritableStateRoot(t *testing.T) {
 	}
 }
 
+// TestEnsureAuditStateDirStickyStateRootAdvice keeps refusing a world-writable
+// state root with the sticky bit, as /tmp has, but advises a directory the
+// user owns rather than a chmod that would break every other user of it; the
+// same root without the sticky bit keeps the chmod advice.
+func TestEnsureAuditStateDirStickyStateRootAdvice(t *testing.T) {
+	for _, tc := range []struct {
+		mode      os.FileMode
+		want, not string
+	}{
+		{os.ModeSticky | 0o777, "use a directory you own instead of", "chmod"},
+		{0o777, "run 'chmod go-w", "use a directory you own"},
+	} {
+		t.Run(tc.mode.String(), func(t *testing.T) {
+			base := trustedStateRoot(t)
+			if err := os.Chmod(base, tc.mode); err != nil {
+				t.Fatalf("chmod base: %v", err)
+			}
+			t.Setenv("XDG_STATE_HOME", base)
+
+			_, err := EnsureAuditStateDir(resolvedTempDir(t))
+			if err == nil || !strings.Contains(err.Error(), "group- or world-writable; "+tc.want) || strings.Contains(err.Error(), tc.not) {
+				t.Fatalf("expected a refusal advising %q and not %q, got: %v", tc.want, tc.not, err)
+			}
+		})
+	}
+}
+
 // TestEnsureAuditStateDirRejectsForeignOwnedStateRoot only exercises the
 // ownership half of the check when the test can actually produce a
 // foreign-owned directory, which needs chown privileges this process rarely

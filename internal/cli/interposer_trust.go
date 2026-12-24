@@ -64,7 +64,13 @@ func (fsys interposerFilesystem) inspect(path string, info os.FileInfo) (interpo
 	// Symlink permission bits do not control replacement on Unix. Its owner
 	// and containing directory are checked, as is every component of its target.
 	if mode&os.ModeSymlink == 0 && mode.Perm()&0o022 != 0 {
-		return interposerNode{}, fmt.Errorf("%q is group/world-writable (mode %04o); remove group/world write permission", path, mode.Perm())
+		// A shared sticky directory such as /tmp must keep its mode; a sticky
+		// regular file keeps the permission advice.
+		fix := "remove group/world write permission"
+		if mode.IsDir() && mode&os.ModeSticky != 0 {
+			fix = "move the library out of that directory"
+		}
+		return interposerNode{}, fmt.Errorf("%q is group/world-writable (mode %04o); %s", path, mode.Perm(), fix)
 	}
 	if !mode.IsRegular() && !mode.IsDir() && mode&os.ModeSymlink == 0 {
 		return interposerNode{}, fmt.Errorf("%q is not a regular file, directory, or symlink", path)

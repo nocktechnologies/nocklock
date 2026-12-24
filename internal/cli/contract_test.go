@@ -1000,31 +1000,53 @@ func runContractProcess() {
 }
 
 // Execute exits 2 when the installation lease is unavailable, whatever the
-// command, and otherwise with exitCode of the command's error. It runs in a
-// subprocess: it calls os.Exit and mutates the shared command tree.
+// command, and otherwise with exitCode of the command's error. Each error's
+// reason prints exactly once on stderr: cobra's "Error: <reason>" line, or the
+// bare error for a child wrap could not resolve (wrap silences cobra there);
+// doctor reports on stdout and leaves stderr empty. It runs in a subprocess:
+// it calls os.Exit and mutates the shared command tree.
 func TestCLIContractExecuteExitCodes(t *testing.T) {
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
+	const missingChild = "/nonexistent-nocklock-errors-once-child"
 	for _, tc := range []struct {
-		name   string
-		args   []string
-		code   int
-		stderr string
+		name    string
+		project bool // run in a project wrap can start in
+		args    []string
+		code    int
+		stderr  string // printed exactly once; "" means stderr is empty
+		prefix  string // starts the line that holds stderr
 	}{
-		{"help", []string{"--help"}, 0, ""},
-		{"installation unavailable", []string{contractNoLeaseArg, "--help"}, 2, "NockLock: installation unavailable: simulated inactive release"},
-		{"unknown command", []string{"no-such-command"}, 1, `unknown command "no-such-command"`},
-		{"unknown flag", []string{"status", "--no-such-flag"}, 1, "unknown flag: --no-such-flag"},
+		{"help", false, []string{"--help"}, 0, "", ""},
+		{"installation unavailable", false, []string{contractNoLeaseArg, "--help"}, 2, "simulated inactive release", "NockLock: installation unavailable: "},
+		{"unknown command", false, []string{"no-such-command"}, 1, `unknown command "no-such-command"`, "Error: "},
+		{"unknown flag", false, []string{"status", "--no-such-flag"}, 1, "unknown flag: --no-such-flag", "Error: "},
+		{"child not found", true, []string{"wrap", "--", missingChild}, 1, `resolve command "` + missingChild + `"`, ""},
 		// A missing .nock/config.toml is GAPS FOUND: an exitCodeError other
 		// than 1 reaches the process unchanged.
-		{"exitCodeError code", []string{"doctor"}, 2, ""},
+		{"exitCodeError code", false, []string{"doctor"}, 2, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			dir := resolvedTempDir(t)
+			if tc.project {
+				writeTestConfig(t, dir, `[filesystem]
+root = ""
+
+[network]
+allow_all = true
+
+[syscall]
+enforcement = "off"
+
+[logging]
+db = "events.db"
+`)
+			}
 			cmd := exec.Command(exe, append([]string{contractExecuteArg}, tc.args...)...)
-			cmd.Dir = t.TempDir()
-			cmd.Env = append(os.Environ(), "XDG_CONFIG_HOME="+t.TempDir())
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "XDG_CONFIG_HOME="+t.TempDir(), "XDG_STATE_HOME="+trustedStateRoot(t))
 			var stderr strings.Builder
 			cmd.Stderr = &stderr
 			err := cmd.Run()
@@ -1042,8 +1064,8 @@ func TestCLIContractExecuteExitCodes(t *testing.T) {
 				if stderr.Len() != 0 {
 					t.Errorf("nocklock %q stderr is not empty:\n%s", tc.args, stderr.String())
 				}
-			} else if !strings.Contains(stderr.String(), tc.stderr) {
-				t.Errorf("nocklock %q stderr does not contain %q:\n%s", tc.args, tc.stderr, stderr.String())
+			} else if n := strings.Count(stderr.String(), tc.stderr); n != 1 || !strings.Contains("\n"+stderr.String(), "\n"+tc.prefix+tc.stderr) {
+				t.Errorf("nocklock %q stderr contains %q %d times, want once at the start of a line after %q:\n%s", tc.args, tc.stderr, n, tc.prefix, stderr.String())
 			}
 		})
 	}

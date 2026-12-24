@@ -166,6 +166,10 @@ func ensureTrustedDir(dir string) error {
 // needs chown (or root) -- chmod cannot change ownership.
 func checkDirPermissions(dir string, info fs.FileInfo) error {
 	if perm := info.Mode().Perm(); perm&0o022 != 0 {
+		// A shared sticky directory such as /tmp must keep its mode.
+		if info.Mode()&os.ModeSticky != 0 {
+			return fmt.Errorf("mode %04o is group- or world-writable; use a directory you own instead of %s", perm, dir)
+		}
 		return fmt.Errorf("mode %04o is group- or world-writable; run 'chmod go-w %s'", perm, dir)
 	}
 	if err := validateStateDirOwner(info); err != nil {
