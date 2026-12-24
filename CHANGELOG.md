@@ -4,6 +4,16 @@ All notable changes to NockLock will be documented in this file.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-24
+
+NockLock 1.2.0 shows you what the fence stopped. When a run ends, `wrap` prints one line with the number of blocked file accesses and blocked site requests it recorded, and the command that lists them. The log now reads as plain lines instead of JSON and one row per variable.
+
+An allowed site no longer stops working in the middle of a session. NockLock used to refuse a site when its DNS answer changed, which large sites such as GitHub do all the time, and recorded it as blocked. It now checks each address when it connects: a private or metadata address is still refused.
+
+It also fixes `log --session`, which answered "No fence events recorded" for the short session ID that the log itself prints. On Linux, the fence library now loads when it sits next to the `nocklock` binary in a home folder.
+
+Nothing else about what the fence allows or blocks has changed, except for that one read-only library file.
+
 ### Added
 
 - `log --all` prints every event row on its own line, the listing as it was before this release.
