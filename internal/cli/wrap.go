@@ -598,7 +598,13 @@ var wrapCmd = &cobra.Command{
 							if err != nil {
 								return fmt.Errorf("cannot resolve nocklock executable for Landlock shim: %w", err)
 							}
-							extra := landlock.ExistingExtraAllowPaths(landlockProcSelfAllowPaths()...)
+							// The loader opens the LD_PRELOAD library after Landlock
+							// applies, so grant that one file read-only: a library
+							// beside a binary in a home folder is otherwise denied.
+							// It is added directly, not through the existence filter,
+							// so a library that vanished fails the shim closed.
+							extra := append(landlock.ExistingExtraAllowPaths(landlockProcSelfAllowPaths()...),
+								landlock.AllowPath{Path: libPath, Access: landlock.AccessReadOnly})
 							spec, err := landlock.RulesFromConfig(fsCfg, extra, abi)
 							if err != nil {
 								return fmt.Errorf("failed to build Landlock rules: %w", err)
@@ -1949,6 +1955,12 @@ func findTrustedLibFenceFS(exePath, workingDir string, extraCandidates []string,
 		}
 		if err != nil {
 			return "", fmt.Errorf("cannot inspect trusted filesystem fence library candidate %q: %w; refusing to launch with an unsafe LD_PRELOAD path", abs, err)
+		}
+		// ld.so splits LD_PRELOAD on spaces and colons and expands $ORIGIN,
+		// $LIB and $PLATFORM in it, so such a path would not load as written;
+		// refuse it like an unsafe candidate.
+		if strings.ContainsAny(canonical, " :$") {
+			return "", fmt.Errorf("filesystem fence library path %q contains a space, a colon or a dollar sign, which the Linux loader cannot use; move nocklock and libfence_fs.so to a folder without them", canonical)
 		}
 		return canonical, nil
 	}

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nocktechnologies/nocklock/internal/logging"
 )
 
 // TestWrapOwnConfigPresetReadsOnlyItsOwnConfig proves that --profile opencode
@@ -109,6 +111,104 @@ allow = ["`+grant+`"]
 				}
 			}
 		})
+	}
+}
+
+// TestWrapOwnConfigPresetLibraryInHomeFolder unpacks the binary and its
+// libfence_fs.so into a home folder outside filesystem.root and every default
+// grant, then runs wrap with the default policy. The library loads (no
+// "cannot be preloaded"), so a read outside the root is recorded as a signed
+// file_blocked row, while a sibling of the library in the same folder stays
+// denied through the interposer and through Landlock alone (env -u LD_PRELOAD),
+// after the same env -u LD_PRELOAD cat reads an allowed file in the project.
+// The run fails with the library grant removed: ld.so skips the preload.
+func TestWrapOwnConfigPresetLibraryInHomeFolder(t *testing.T) {
+	requirePresetUnprivileged(t)
+	bin := nocklockBinary(t)
+	requireInterposerBeside(t, bin)
+
+	// Under the real home, not /tmp: the default policy grants /tmp, which
+	// would cover the fixture, and the library trust check refuses /tmp.
+	realHome, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatalf("resolve home: %v", err)
+	}
+	if strings.ContainsAny(realHome, " :$") {
+		t.Skipf("home path %q holds a space, a colon or a dollar sign; the library trust check refuses such a library path, so the fixture cannot live under it", realHome)
+	}
+	base, err := os.MkdirTemp(realHome, ".nocklock-lib-home-")
+	if err != nil {
+		t.Fatalf("mkdir fixture: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	home, repo := filepath.Join(base, "home"), filepath.Join(base, "project")
+	libDir := filepath.Join(home, "some-folder")
+	for _, dir := range []string{repo, libDir, filepath.Join(home, ".local", "state")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", dir, err)
+		}
+	}
+	staged := filepath.Join(libDir, "nocklock")
+	copyExecutable(t, bin, staged)
+	copyExecutable(t, filepath.Join(filepath.Dir(bin), "libfence_fs.so"), filepath.Join(libDir, "libfence_fs.so"))
+	outside, sibling := filepath.Join(home, "outside.txt"), filepath.Join(libDir, "sibling.txt")
+	for _, p := range []string{outside, sibling} {
+		if err := os.WriteFile(p, []byte("LEAKED FILE CONTENT\n"), 0o600); err != nil {
+			t.Fatalf("write %s: %v", p, err)
+		}
+	}
+	allowed := filepath.Join(repo, "allowed.txt")
+	if err := os.WriteFile(allowed, []byte("ALLOWED_READ_OK\n"), 0o600); err != nil {
+		t.Fatalf("write %s: %v", allowed, err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+	writeTestConfig(t, repo, `[project]
+name = "library-in-home-folder"
+`)
+
+	const proof = `if cat "$1"; then exit 10; fi
+if cat "$2"; then exit 11; fi
+env -u LD_PRELOAD cat "$3" || exit 13
+if env -u LD_PRELOAD cat "$2"; then exit 12; fi
+echo LIBRARY_HOME_PROOF_OK`
+	cmd := exec.Command(staged, "wrap", "--", "/bin/sh", "-c", proof, "library-home-proof", outside, sibling, allowed)
+	cmd.Dir = repo
+	cmd.Env = os.Environ()
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("library-in-home-folder proof failed: %v\n%s", err, out)
+	}
+	for _, want := range []string{"ALLOWED_READ_OK", "LIBRARY_HOME_PROOF_OK"} {
+		if !strings.Contains(string(out), want) {
+			t.Fatalf("wrapped proof output missing %s:\n%s", want, out)
+		}
+	}
+	for _, leak := range []string{"cannot be preloaded", "LEAKED FILE CONTENT"} {
+		if strings.Contains(string(out), leak) {
+			t.Fatalf("wrapped proof output contains %q:\n%s", leak, out)
+		}
+	}
+
+	dbPath := resolvedAuditDB(t, repo)
+	logger, err := logging.NewLogger(dbPath, repo, mustSigningLoggerOpts(t)...)
+	if err != nil {
+		t.Fatalf("open event log at %s: %v", dbPath, err)
+	}
+	defer logger.Close()
+	blocked := logging.EventFileBlocked
+	rows, err := logger.Query(logging.QueryOptions{EventType: &blocked})
+	if err != nil {
+		t.Fatalf("query file_blocked rows: %v", err)
+	}
+	if !hasCategoryRow(rows, "filesystem", outside) {
+		t.Fatalf("no file_blocked row names %s; the interposer did not report: %s", outside, detailList(rows))
+	}
+	verify := exec.Command(staged, "verify", "--audit")
+	verify.Dir = repo
+	verify.Env = os.Environ()
+	if out, err := verify.CombinedOutput(); err != nil {
+		t.Fatalf("nocklock verify --audit did not pass: %v\n%s", err, out)
 	}
 }
 
