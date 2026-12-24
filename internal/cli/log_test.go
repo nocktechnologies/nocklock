@@ -281,6 +281,102 @@ func TestLogBlockedCollapsesVariableRows(t *testing.T) {
 	}
 }
 
+// fileReportDetail returns a Linux file_blocked detail as the collector
+// writes it, with the given report values and connection_peer executable.
+func fileReportDetail(path, operation, reason, executable string) string {
+	quote := func(s string) string {
+		b, _ := json.Marshal(s)
+		return string(b)
+	}
+	return `{"version":1,"report":{"type":"fs","action":"blocked","path":` + quote(path) +
+		`,"operation":` + quote(operation) + `,"reason":` + quote(reason) +
+		`,"timestamp":"t"},"connection_peer":{"credentials_status":"captured","credentials":{"pid":7,"uid":1000,"gid":1000},"executable":` +
+		executable + `}}`
+}
+
+func TestLogFileBlockedReadsAsOneLine(t *testing.T) {
+	project, _ := writeProjectConfig(t, `db = ".nock/events.db"`)
+	withWorkingDir(t, project)
+	logger, err := logging.NewLogger(resolvedAuditDB(t, project), project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { logger.Close() })
+	observed := fileReportDetail("/srv/app/private.txt", "open", "outside allowed directory", `{"status":"observed","path":"/usr/bin/curl"}`)
+	unavailable := fileReportDetail("/etc/shadow", "open", "", `{"status":"unavailable"}`)
+	bare := fileReportDetail("/srv/bare", "", "", `{"status":"credentials_unavailable"}`)
+	escape := fileReportDetail("/tmp/a\x1b[31mb", "open", "denied", `{"status":"unavailable"}`)
+	backspace := fileReportDetail("/tmp/real\bfake", "open", "denied", `{"status":"observed","path":"/usr/bin/cat"}`)
+	undecodable := `{"version":1,"report":{"path":"/cut"`
+	macOS := "file-read-data /Users/me/.ssh/id_rsa"
+	legacy := "op=open path=/old reason=denied path"
+	rows := []struct {
+		typ    logging.EventType
+		cat    string
+		detail string
+	}{
+		{logging.EventFileBlocked, "filesystem", observed},
+		{logging.EventFileBlocked, "filesystem", unavailable},
+		{logging.EventFileBlocked, "filesystem", bare},
+		{logging.EventFileBlocked, "filesystem", escape},
+		{logging.EventFileBlocked, "filesystem", backspace},
+		{logging.EventFileBlocked, "filesystem", undecodable},
+		{logging.EventFileBlocked, "filesystem", macOS},
+		{logging.EventFileBlocked, "filesystem", legacy},
+		// Only file_blocked rows are read as reports.
+		{logging.EventNetworkBlocked, "network", observed},
+	}
+	base := time.Now().Add(-time.Hour)
+	for i, r := range rows {
+		if err := logger.Log(logging.Event{Timestamp: base.Add(time.Duration(i) * time.Second), EventType: r.typ, Category: r.cat, Detail: r.detail, Blocked: true, SessionID: logTestSession}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listed := func(args ...string) []string {
+		t.Helper()
+		out, err := runLog(t, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasSuffix(out, "Total: 9 event(s) across 1 session(s), 9 blocked, 0 passed\n") {
+			t.Errorf("footer changed:\n%s", out)
+		}
+		var got []string
+		for _, l := range strings.Split(out, "\n") {
+			if strings.HasPrefix(l, "  ") {
+				got = append(got, l)
+			}
+		}
+		return got
+	}
+
+	want := []string{
+		"  network_blocked: " + observed,
+		"  file_blocked: " + legacy,
+		"  file_blocked: " + macOS,
+		"  file_blocked: " + undecodable,
+		// A backspace survives sanitizeDetail once decoded: the raw row prints.
+		"  file_blocked: " + backspace,
+		// An escape character is replaced by sanitizeDetail.
+		"  file_blocked: /tmp/a [31mb (open, denied)",
+		"  file_blocked: /srv/bare",
+		"  file_blocked: /etc/shadow (open)",
+		"  file_blocked: /srv/app/private.txt (open, outside allowed directory) by /usr/bin/curl",
+	}
+	if got := listed("--blocked"); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("listing:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+
+	// --all keeps every raw row.
+	var raw []string
+	for i := len(rows) - 1; i >= 0; i-- {
+		raw = append(raw, "  "+string(rows[i].typ)+": "+rows[i].detail)
+	}
+	if got := listed("--blocked", "--all"); strings.Join(got, "\n") != strings.Join(raw, "\n") {
+		t.Errorf("--all listing:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(raw, "\n"))
+	}
+}
+
 func TestWriteEnvBlockedLineWording(t *testing.T) {
 	for _, tc := range []struct {
 		names, block []string

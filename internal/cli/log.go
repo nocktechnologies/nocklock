@@ -11,9 +11,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/nocktechnologies/nocklock/internal/config"
+	fsfence "github.com/nocktechnologies/nocklock/internal/fence/fs"
 	"github.com/nocktechnologies/nocklock/internal/fence/secrets"
 	"github.com/nocktechnologies/nocklock/internal/logging"
 	"github.com/spf13/cobra"
@@ -251,7 +253,11 @@ var logCmd = &cobra.Command{
 			for _, e := range sg.events {
 				switch {
 				case len(envNames) == 0 || !isEnvNameRow(e):
-					fmt.Fprintf(out, "  %s: %s\n", e.EventType, sanitizeDetail(e.Detail))
+					detail, ok := fileBlockedLine(e)
+					if showAll || !ok {
+						detail = sanitizeDetail(e.Detail)
+					}
+					fmt.Fprintf(out, "  %s: %s\n", e.EventType, detail)
 				case !envLinePrinted:
 					writeEnvBlockedLine(out, envNames, blockFence)
 					envLinePrinted = true
@@ -390,6 +396,39 @@ func parseDuration(s string) (time.Duration, error) {
 		return time.Duration(days) * 24 * time.Hour, nil
 	}
 	return time.ParseDuration(s)
+}
+
+// fileBlockedLine renders a file_blocked row whose detail is a Linux report
+// envelope as "<path> (<operation>, <reason>) by <executable>". It leaves out
+// an empty operation or reason, the brackets when both are empty, and the
+// executable unless it was observed. ok is false for any other row, and for a
+// decoded value that still holds a control character after sanitizeDetail.
+func fileBlockedLine(e logging.Event) (string, bool) {
+	if e.EventType != logging.EventFileBlocked {
+		return "", false
+	}
+	d, ok := fsfence.DecodeReportDetail(e.Detail)
+	if !ok {
+		return "", false
+	}
+	var why []string
+	for _, v := range []string{d.Report.Operation, d.Report.Reason} {
+		if v != "" {
+			why = append(why, v)
+		}
+	}
+	line := d.Report.Path
+	if len(why) > 0 {
+		line += " (" + strings.Join(why, ", ") + ")"
+	}
+	if exe := d.Peer.Executable; exe.Status == "observed" && exe.Path != "" {
+		line += " by " + exe.Path
+	}
+	line = sanitizeDetail(line)
+	if strings.ContainsFunc(line, unicode.IsControl) {
+		return "", false
+	}
+	return line, true
 }
 
 // sanitizeDetail removes control characters that could spoof terminal output.
