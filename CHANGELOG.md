@@ -15,7 +15,7 @@ All notable changes to NockLock will be documented in this file.
 
 ### Fixed
 
-- `log --session` accepts the first 8 or more characters of a session ID, as the listing prints it, for the listing, `--json` and `--stats`. Before, only the full ID matched, so the printed ID answered "No fence events recorded". A start that matches no session or more than one exits 1, also before any event log exists.
+- `log --session` accepts the first 8 or more characters of a session ID, as the listing prints it, for the listing, `--json` and `--stats`. Before, only the full ID matched, so the printed ID answered "No fence events recorded". A start that matches no session or more than one exits 1, also before any event log exists. Only the 36-character hyphenated form counts as a full ID; a braced, `urn:uuid:` or unhyphenated spelling matches no session.
 
 ## [1.1.3] - 2026-12-21
 
