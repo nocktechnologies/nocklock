@@ -432,12 +432,8 @@ func TestWrapClosingLineKeepsExitCodeOnClosedStderr(t *testing.T) {
 	if err := os.WriteFile(release, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err = cmd.Wait()
 	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) {
-		t.Fatalf("wrap returned %v, want exit 3", err)
-	}
-	if got := exitErr.ExitCode(); got != 3 {
-		t.Fatalf("wrap exited %d (%v), want 3", got, exitErr)
+	if err := cmd.Wait(); !errors.As(err, &exitErr) || exitErr.ExitCode() != 3 {
+		t.Fatalf("wrap returned %v, want exit status 3", err)
 	}
 }
