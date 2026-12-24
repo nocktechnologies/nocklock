@@ -6,6 +6,29 @@ NockLock puts a fence around your AI coding agent. It controls which secrets the
 
 See the [setup guide](docs/setup.md), [CLI reference](docs/reference/cli.md), or [documentation index](docs/README.md).
 
+## See what it stopped
+
+Put `nocklock wrap --` in front of a command. This one reads a file outside the project, calls a site that is not on the allowlist and looks for a token:
+
+```console
+$ nocklock wrap -- sh -c 'cat ~/notes/private.txt; curl -sS https://example.com; test -n "$DEMO_API_TOKEN" || echo "no token"'
+cat: /home/you/notes/private.txt: Permission denied
+curl: (56) CONNECT tunnel failed, response 403
+no token
+NockLock: this run recorded 7 blocked file accesses and 1 blocked site request. See: nocklock log --blocked --session 27100f58-ea76-4b12-8f52-51d72ed8b358
+```
+
+The log shows what was blocked:
+
+```console
+$ nocklock log --blocked --session 27100f58
+  file_blocked: /home/you/notes/private.txt (open, outside allowed directory)
+  network_blocked: method=CONNECT host=example.com
+  secret_blocked: 1 environment variable kept from the agent; on your block list: DEMO_API_TOKEN (add --all to list it)
+```
+
+This run is on Linux with the default config. The startup lines, the listing's header and footer, and six file rows are left out; those six are curl and its libraries looking for their own settings. On macOS the messages differ, and reads outside the project are allowed by default except for credential paths such as `~/.ssh`. The log does not see every attempt, so it says what was recorded, not everything that was tried.
+
 ## Why NockLock
 
 Your AI agent runs with full shell access to your environment, your filesystem, and your network. NockLock leaves the way your agent works alone and controls what it can reach.
