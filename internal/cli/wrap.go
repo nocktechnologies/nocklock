@@ -382,12 +382,14 @@ var wrapCmd = &cobra.Command{
 			// Join the proxy before the close even on early-return paths that never
 			// reached the inline stop; idempotent via sync.Once.
 			drainProxy()
-			if !closeRunEligible(runSessionStarted, runProxyDrainExceeded, runSessionEndFailed, runSessionEnded) {
-				return
+			if closeRunEligible(runSessionStarted, runProxyDrainExceeded, runSessionEndFailed, runSessionEnded) {
+				covered, err := logger.CloseRun(sessionID, runEndReason)
+				if err != nil {
+					fmt.Fprintf(cmd.ErrOrStderr(), "NockLock: warning: failed to write signed session close for run %s (%d rows covered): %v — the run will read unclosed\n", sessionID, covered, err)
+				}
 			}
-			covered, err := logger.CloseRun(sessionID, runEndReason)
-			if err != nil {
-				fmt.Fprintf(cmd.ErrOrStderr(), "NockLock: warning: failed to write signed session close for run %s (%d rows covered): %v — the run will read unclosed\n", sessionID, covered, err)
+			if runSessionEnded {
+				writeRunSummary(cmd.ErrOrStderr(), logger, sessionID)
 			}
 		}()
 		// Log config loaded with project name.
@@ -1316,6 +1318,37 @@ var wrapCmd = &cobra.Command{
 
 		return endSession("exit_code=0", false, "clean", nil)
 	},
+}
+
+// writeRunSummary prints the closing line of a run that wrote session_end:
+// how many file_blocked and network_blocked rows the event log holds for the
+// session. It says "recorded" because the log does not see every attempt. If
+// the count cannot be read it prints nothing; it never changes the exit code.
+func writeRunSummary(w io.Writer, logger *logging.Logger, sessionID string) {
+	s, err := logger.Stats(sessionID)
+	if err != nil {
+		return
+	}
+	var parts []string
+	for _, c := range []struct {
+		n           int
+		one, plural string
+	}{
+		{s.ByType[logging.EventFileBlocked], "blocked file access", "blocked file accesses"},
+		{s.ByType[logging.EventNetworkBlocked], "blocked site", "blocked sites"},
+	} {
+		switch {
+		case c.n == 1:
+			parts = append(parts, "1 "+c.one)
+		case c.n > 1:
+			parts = append(parts, fmt.Sprintf("%d %s", c.n, c.plural))
+		}
+	}
+	if len(parts) == 0 {
+		fmt.Fprintln(w, "NockLock: this run recorded no blocked file or site.")
+		return
+	}
+	fmt.Fprintf(w, "NockLock: this run recorded %s. See: nocklock log --blocked --session %s\n", strings.Join(parts, " and "), shortSessionID(sessionID))
 }
 
 // closeRunEligible reports whether a run that has started should receive its

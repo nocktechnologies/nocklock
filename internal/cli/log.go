@@ -4,14 +4,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/nocktechnologies/nocklock/internal/config"
+	"github.com/nocktechnologies/nocklock/internal/fence/secrets"
 	"github.com/nocktechnologies/nocklock/internal/logging"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 var logCmd = &cobra.Command{
@@ -25,6 +31,8 @@ var logCmd = &cobra.Command{
 		jsonOutput, _ := cmd.Flags().GetBool("json")
 		showStats, _ := cmd.Flags().GetBool("stats")
 		pruneStr, _ := cmd.Flags().GetString("prune")
+		showAll, _ := cmd.Flags().GetBool("all")
+		out := cmd.OutOrStdout()
 
 		// Load config and resolve DB path.
 		configPath, err := config.FindConfig()
@@ -50,7 +58,7 @@ var logCmd = &cobra.Command{
 		// itself is only ever created by wrap.)
 		if _, statErr := os.Stat(dbPath); statErr != nil {
 			if errors.Is(statErr, os.ErrNotExist) {
-				fmt.Println("No fence events recorded. Events will appear here once fences are active.")
+				fmt.Fprintln(out, "No fence events recorded. Events will appear here once fences are active.")
 				return nil
 			}
 			cmd.SilenceUsage = true
@@ -85,8 +93,13 @@ var logCmd = &cobra.Command{
 			if err != nil {
 				return fmt.Errorf("failed to prune events: %w", err)
 			}
-			fmt.Printf("Pruned %d event(s) older than %s\n", n, pruneStr)
+			fmt.Fprintf(out, "Pruned %d event(s) older than %s\n", n, pruneStr)
 			return nil
+		}
+
+		if sessionFilter, err = resolveSessionFilter(logger, sessionFilter); err != nil {
+			cmd.SilenceUsage = true
+			return err
 		}
 
 		// Handle --stats: show aggregate statistics and exit.
@@ -96,22 +109,22 @@ var logCmd = &cobra.Command{
 				return fmt.Errorf("failed to get stats: %w", err)
 			}
 			if jsonOutput {
-				enc := json.NewEncoder(os.Stdout)
+				enc := json.NewEncoder(out)
 				enc.SetIndent("", "  ")
 				return enc.Encode(s)
 			}
-			fmt.Printf("Total events: %d\n", s.TotalEvents)
-			fmt.Printf("Sessions:     %d\n", s.SessionCount)
-			fmt.Printf("Blocked:      %d\n", s.BlockedCount)
-			fmt.Printf("Passed:       %d\n", s.PassedCount)
+			fmt.Fprintf(out, "Total events: %d\n", s.TotalEvents)
+			fmt.Fprintf(out, "Sessions:     %d\n", s.SessionCount)
+			fmt.Fprintf(out, "Blocked:      %d\n", s.BlockedCount)
+			fmt.Fprintf(out, "Passed:       %d\n", s.PassedCount)
 			if s.FirstEvent != nil {
-				fmt.Printf("First event:  %s\n", s.FirstEvent.Local().Format("2006-01-02 15:04:05"))
+				fmt.Fprintf(out, "First event:  %s\n", s.FirstEvent.Local().Format("2006-01-02 15:04:05"))
 			}
 			if s.LastEvent != nil {
-				fmt.Printf("Last event:   %s\n", s.LastEvent.Local().Format("2006-01-02 15:04:05"))
+				fmt.Fprintf(out, "Last event:   %s\n", s.LastEvent.Local().Format("2006-01-02 15:04:05"))
 			}
 			for cat, count := range s.ByCategory {
-				fmt.Printf("  %s: %d\n", cat, count)
+				fmt.Fprintf(out, "  %s: %d\n", cat, count)
 			}
 			return nil
 		}
@@ -143,13 +156,13 @@ var logCmd = &cobra.Command{
 		}
 
 		if len(events) == 0 {
-			fmt.Println("No fence events recorded. Events will appear here once fences are active.")
+			fmt.Fprintln(out, "No fence events recorded. Events will appear here once fences are active.")
 			return nil
 		}
 
 		// JSON output mode.
 		if jsonOutput {
-			enc := json.NewEncoder(os.Stdout)
+			enc := json.NewEncoder(out)
 			enc.SetIndent("", "  ")
 			return enc.Encode(events)
 		}
@@ -170,15 +183,19 @@ var logCmd = &cobra.Command{
 			sg.events = append(sg.events, e)
 		}
 
+		// The secret fence, with every name passed, names the blocked
+		// variables that match secrets.block; nil leaves that part out.
+		blockFence, err := secrets.NewFence(nil, cfg.Secrets.Block)
+		if err != nil {
+			blockFence = nil
+		}
+
 		totalBlocked := 0
 		totalPassed := 0
 
 		for _, sid := range sessionOrder {
 			sg := sessionMap[sid]
-			shortID := sid
-			if len(shortID) > 8 {
-				shortID = shortID[:8]
-			}
+			shortID := shortSessionID(sid)
 
 			// Find start and end times.
 			var startTime, endTime *time.Time
@@ -195,22 +212,39 @@ var logCmd = &cobra.Command{
 			}
 
 			// Session header.
-			fmt.Printf("Session %s", shortID)
+			fmt.Fprintf(out, "Session %s", shortID)
 			if startTime != nil {
-				fmt.Printf("  started %s", startTime.Local().Format("2006-01-02 15:04:05"))
+				fmt.Fprintf(out, "  started %s", startTime.Local().Format("2006-01-02 15:04:05"))
 			}
 			if endTime != nil {
-				fmt.Printf("  ended %s", endTime.Local().Format("2006-01-02 15:04:05"))
+				fmt.Fprintf(out, "  ended %s", endTime.Local().Format("2006-01-02 15:04:05"))
 			}
 			if startTime != nil && endTime != nil {
 				dur := endTime.Sub(*startTime)
-				fmt.Printf("  (%s)", formatDuration(dur))
+				fmt.Fprintf(out, "  (%s)", formatDuration(dur))
 			}
-			fmt.Println()
+			fmt.Fprintln(out)
 
-			// Display events.
+			// Display events. Unless --all, the secret_blocked rows that each
+			// name one environment variable print as a single line, where the
+			// first of them would have been.
+			var envNames []string
+			if !showAll {
+				for _, e := range sg.events {
+					if isEnvNameRow(e) {
+						envNames = append(envNames, e.Detail)
+					}
+				}
+			}
+			envLinePrinted := false
 			for _, e := range sg.events {
-				fmt.Printf("  %s: %s\n", e.EventType, sanitizeDetail(e.Detail))
+				switch {
+				case len(envNames) == 0 || !isEnvNameRow(e):
+					fmt.Fprintf(out, "  %s: %s\n", e.EventType, sanitizeDetail(e.Detail))
+				case !envLinePrinted:
+					writeEnvBlockedLine(out, envNames, blockFence)
+					envLinePrinted = true
+				}
 				if e.Blocked {
 					totalBlocked++
 				} else if e.EventType == logging.EventSecretPassed ||
@@ -219,11 +253,11 @@ var logCmd = &cobra.Command{
 					totalPassed++
 				}
 			}
-			fmt.Println()
+			fmt.Fprintln(out)
 		}
 
 		// Footer with totals.
-		fmt.Printf("Total: %d event(s) across %d session(s), %d blocked, %d passed\n",
+		fmt.Fprintf(out, "Total: %d event(s) across %d session(s), %d blocked, %d passed\n",
 			len(events), len(sessionOrder), totalBlocked, totalPassed)
 
 		return nil
@@ -231,13 +265,105 @@ var logCmd = &cobra.Command{
 }
 
 func init() {
-	logCmd.Flags().String("session", "", "filter by session ID")
-	logCmd.Flags().Bool("blocked", false, "show only blocked events")
-	logCmd.Flags().String("since", "", "show events since duration (e.g., 24h, 7d)")
-	logCmd.Flags().Bool("json", false, "output as JSON")
-	logCmd.Flags().Bool("stats", false, "show aggregate statistics only")
-	logCmd.Flags().String("prune", "", "delete events older than duration (e.g., 30d)")
+	addLogFlags(logCmd.Flags())
 	rootCmd.AddCommand(logCmd)
+}
+
+// addLogFlags declares the log command's flags on fs.
+func addLogFlags(fs *pflag.FlagSet) {
+	fs.String("session", "", "filter by session ID")
+	fs.Bool("blocked", false, "show only blocked events")
+	fs.String("since", "", "show events since duration (e.g., 24h, 7d)")
+	fs.Bool("json", false, "output as JSON")
+	fs.Bool("stats", false, "show aggregate statistics only")
+	fs.String("prune", "", "delete events older than duration (e.g., 30d)")
+	fs.Bool("all", false, "list every event row, one line each")
+}
+
+// minSessionPrefix is the shortest --session value matched as the start of
+// an ID: the listing prints this many characters of each session ID.
+const minSessionPrefix = 8
+
+// shortSessionID returns the start of id that the listing and wrap's closing
+// line print, and that --session accepts.
+func shortSessionID(id string) string {
+	if len(id) > minSessionPrefix {
+		return id[:minSessionPrefix]
+	}
+	return id
+}
+
+// resolveSessionFilter turns a --session value into the full session ID it
+// names. A value shorter than minSessionPrefix, or a full ID with no events,
+// is returned unchanged and matches exactly, as before. Otherwise the value
+// must be the start of exactly one recorded session ID.
+func resolveSessionFilter(logger *logging.Logger, id string) (string, error) {
+	if len(id) < minSessionPrefix {
+		return id, nil
+	}
+	ids, err := logger.SessionIDsWithPrefix(id)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case slices.Contains(ids, id):
+		return id, nil
+	case len(ids) == 1:
+		return ids[0], nil
+	case len(ids) > 1:
+		return "", fmt.Errorf("more than one session starts with %s; pass more of the ID:\n  %s", id, strings.Join(ids, "\n  "))
+	}
+	if _, err := uuid.Parse(id); err == nil {
+		return id, nil
+	}
+	return "", fmt.Errorf("no session starts with %s; run 'nocklock log' to list sessions", id)
+}
+
+// envNamePattern matches a plain environment variable name.
+var envNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// isEnvNameRow reports whether e is a secret_blocked row whose whole detail
+// is an environment variable name, as wrap writes for each variable the
+// secret fence keeps from the agent. Keychain denials and preflight scan
+// results carry other details.
+func isEnvNameRow(e logging.Event) bool {
+	return e.EventType == logging.EventSecretBlocked && envNamePattern.MatchString(e.Detail)
+}
+
+// writeEnvBlockedLine prints one line for a session's blocked environment
+// variable names, naming those that blockFence (a secret fence that passes
+// every name, so only secrets.block removes one) blocks.
+func writeEnvBlockedLine(out io.Writer, names []string, blockFence *secrets.Fence) {
+	var onBlock []string
+	if blockFence != nil {
+		env := make([]string, len(names))
+		for i, name := range names {
+			env[i] = name + "="
+		}
+		_, onBlock = blockFence.Filter(env)
+		slices.Sort(onBlock)
+	}
+	noun := "environment variables"
+	if len(names) == 1 {
+		noun = "environment variable"
+	}
+	line := fmt.Sprintf("  %s: %d %s kept from the agent", logging.EventSecretBlocked, len(names), noun)
+	rest := len(names) - len(onBlock)
+	if len(onBlock) > 0 {
+		line += "; on your block list: " + strings.Join(onBlock, ", ")
+		switch rest {
+		case 0:
+		case 1:
+			line += "; the other 1 is not on the pass list"
+		default:
+			line += fmt.Sprintf("; the other %d are not on the pass list", rest)
+		}
+	} else if rest == 1 {
+		line += "; it is not on the pass list"
+	} else {
+		line += "; they are not on the pass list"
+	}
+	fmt.Fprintln(out, line+" (nocklock log --all lists them)")
 }
 
 // parseDuration parses a Go duration string with additional support for "d" suffix (days).
