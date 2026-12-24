@@ -757,16 +757,18 @@ func TestVisitedPathWithinProjectTreatsRootCwdAsNonContaining(t *testing.T) {
 	}
 }
 
-// ld.so splits LD_PRELOAD on spaces and colons, so a library path holding
-// either is refused at once, without trying the next location; a clean path is
-// still selected.
-func TestFindTrustedLibFenceFSRefusesSpaceOrColonInPath(t *testing.T) {
+// ld.so splits LD_PRELOAD on spaces and colons and expands $ORIGIN, $LIB and
+// $PLATFORM in it, so a library path holding a space, a colon or a dollar sign
+// is refused at once, without trying the next location; a clean path is still
+// selected.
+func TestFindTrustedLibFenceFSRefusesSpaceColonOrDollarInPath(t *testing.T) {
 	for _, tc := range []struct {
 		name, dir string
 		refuse    bool
 	}{
 		{"space", "/home/user/some folder", true},
 		{"colon", "/home/user/some:folder", true},
+		{"dollar", "/home/user/$LIB", true},
 		{"clean", "/home/user/some-folder", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -785,7 +787,7 @@ func TestFindTrustedLibFenceFSRefusesSpaceOrColonInPath(t *testing.T) {
 			if err == nil || got != "" {
 				t.Fatalf("path %q was accepted as %q (err=%v)", adjacent, got, err)
 			}
-			want := fmt.Sprintf("filesystem fence library path %q contains a space or a colon, which the Linux loader cannot use; move nocklock and libfence_fs.so to a folder without them", adjacent)
+			want := fmt.Sprintf("filesystem fence library path %q contains a space, a colon or a dollar sign, which the Linux loader cannot use; move nocklock and libfence_fs.so to a folder without them", adjacent)
 			if err.Error() != want {
 				t.Fatalf("error = %q, want %q", err, want)
 			}

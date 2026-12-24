@@ -1956,10 +1956,11 @@ func findTrustedLibFenceFS(exePath, workingDir string, extraCandidates []string,
 		if err != nil {
 			return "", fmt.Errorf("cannot inspect trusted filesystem fence library candidate %q: %w; refusing to launch with an unsafe LD_PRELOAD path", abs, err)
 		}
-		// ld.so splits LD_PRELOAD on spaces and colons, so such a path would
-		// load nothing; refuse it like an unsafe candidate.
-		if strings.ContainsAny(canonical, " :") {
-			return "", fmt.Errorf("filesystem fence library path %q contains a space or a colon, which the Linux loader cannot use; move nocklock and libfence_fs.so to a folder without them", canonical)
+		// ld.so splits LD_PRELOAD on spaces and colons and expands $ORIGIN,
+		// $LIB and $PLATFORM in it, so such a path would not load as written;
+		// refuse it like an unsafe candidate.
+		if strings.ContainsAny(canonical, " :$") {
+			return "", fmt.Errorf("filesystem fence library path %q contains a space, a colon or a dollar sign, which the Linux loader cannot use; move nocklock and libfence_fs.so to a folder without them", canonical)
 		}
 		return canonical, nil
 	}
