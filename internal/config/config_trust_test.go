@@ -88,6 +88,9 @@ func TestResolveTrustedConfigPath(t *testing.T) {
 		{"sticky world-writable ancestor still refused", func(f *trustFixture) {
 			f.nodes["/home/user/project"] = trustTestInfo{mode: os.ModeDir | os.ModeSticky | 0o777, uid: trustTestUID}
 		}, "group- or world-writable (mode 0777); move the project out of /home/user/project"},
+		{"sticky world-writable file keeps chmod advice", func(f *trustFixture) {
+			f.nodes[configLeaf] = trustTestInfo{mode: os.ModeSticky | 0o666, uid: trustTestUID}
+		}, "group- or world-writable (mode 0666); run 'chmod go-w " + configLeaf + "'"},
 		{"other-owner file refused", func(f *trustFixture) {
 			f.nodes[configLeaf] = trustTestInfo{mode: 0o644, uid: 1001}
 		}, "owned by uid 1001"},

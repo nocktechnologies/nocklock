@@ -199,9 +199,10 @@ func checkConfigComponent(component string, info os.FileInfo, uid uint32) error 
 	mode := info.Mode()
 	if perm := mode.Perm(); perm&0o002 != 0 || (perm&0o020 != 0 && !inUserPrivateGroup(info, uid)) {
 		// A shared sticky directory such as /tmp must keep its mode: chmod
-		// advice there would break every other program that uses it.
+		// advice there would break every other program that uses it. A sticky
+		// regular file is not shared that way and keeps the chmod advice.
 		fix := fmt.Sprintf("run 'chmod go-w %s'", component)
-		if mode&os.ModeSticky != 0 {
+		if mode.IsDir() && mode&os.ModeSticky != 0 {
 			fix = fmt.Sprintf("move the project out of %s", component)
 		}
 		return fmt.Errorf("%s is group- or world-writable (mode %04o); %s, or set %s to accept a known-safe layout",

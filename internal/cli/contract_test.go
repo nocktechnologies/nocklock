@@ -1017,7 +1017,7 @@ func TestCLIContractExecuteExitCodes(t *testing.T) {
 		args    []string
 		code    int
 		stderr  string // printed exactly once; "" means stderr is empty
-		prefix  string // printed right before stderr
+		prefix  string // starts the line that holds stderr
 	}{
 		{"help", false, []string{"--help"}, 0, "", ""},
 		{"installation unavailable", false, []string{contractNoLeaseArg, "--help"}, 2, "simulated inactive release", "NockLock: installation unavailable: "},
@@ -1064,8 +1064,8 @@ db = "events.db"
 				if stderr.Len() != 0 {
 					t.Errorf("nocklock %q stderr is not empty:\n%s", tc.args, stderr.String())
 				}
-			} else if n := strings.Count(stderr.String(), tc.stderr); n != 1 || !strings.Contains(stderr.String(), tc.prefix+tc.stderr) {
-				t.Errorf("nocklock %q stderr contains %q %d times, want once after %q:\n%s", tc.args, tc.stderr, n, tc.prefix, stderr.String())
+			} else if n := strings.Count(stderr.String(), tc.stderr); n != 1 || !strings.Contains("\n"+stderr.String(), "\n"+tc.prefix+tc.stderr) {
+				t.Errorf("nocklock %q stderr contains %q %d times, want once at the start of a line after %q:\n%s", tc.args, tc.stderr, n, tc.prefix, stderr.String())
 			}
 		})
 	}
