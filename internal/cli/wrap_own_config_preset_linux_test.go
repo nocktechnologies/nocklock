@@ -133,6 +133,9 @@ func TestWrapOwnConfigPresetLibraryInHomeFolder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve home: %v", err)
 	}
+	if strings.ContainsAny(realHome, " :$") {
+		t.Skipf("home path %q holds a space, a colon or a dollar sign; the library trust check refuses such a library path, so the fixture cannot live under it", realHome)
+	}
 	base, err := os.MkdirTemp(realHome, ".nocklock-lib-home-")
 	if err != nil {
 		t.Fatalf("mkdir fixture: %v", err)
@@ -150,7 +153,7 @@ func TestWrapOwnConfigPresetLibraryInHomeFolder(t *testing.T) {
 	copyExecutable(t, filepath.Join(filepath.Dir(bin), "libfence_fs.so"), filepath.Join(libDir, "libfence_fs.so"))
 	outside, sibling := filepath.Join(home, "outside.txt"), filepath.Join(libDir, "sibling.txt")
 	for _, p := range []string{outside, sibling} {
-		if err := os.WriteFile(p, []byte("canary-"+filepath.Base(p)+"\n"), 0o600); err != nil {
+		if err := os.WriteFile(p, []byte("LEAKED FILE CONTENT\n"), 0o600); err != nil {
 			t.Fatalf("write %s: %v", p, err)
 		}
 	}
@@ -181,7 +184,7 @@ echo LIBRARY_HOME_PROOF_OK`
 			t.Fatalf("wrapped proof output missing %s:\n%s", want, out)
 		}
 	}
-	for _, leak := range []string{"cannot be preloaded", "canary-"} {
+	for _, leak := range []string{"cannot be preloaded", "LEAKED FILE CONTENT"} {
 		if strings.Contains(string(out), leak) {
 			t.Fatalf("wrapped proof output contains %q:\n%s", leak, out)
 		}
