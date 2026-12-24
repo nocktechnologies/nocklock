@@ -638,9 +638,10 @@ func assertOneFileBlockedRow(t *testing.T, project, path string) {
 // TestWrapMacOSCleanRunRecordsNoFileBlockedRow proves a wrapped command that
 // touches nothing forbidden leaves no file_blocked row, under the root write
 // confinement alone and under the hardened rules. macOS opens
-// /dev/dtracehelper when a program starts; without its allow rule each case
-// records that open as a denial. The zero warning rows prove the denial log
-// attached, so zero denial rows is an observation, not a silent stream.
+// /dev/dtracehelper for writing when a program starts; the profile denies
+// that open without logging it. A child that opens the device itself is still
+// refused, and a forbidden write in that same session records its row, which
+// proves the denial stream delivers records.
 func TestWrapMacOSCleanRunRecordsNoFileBlockedRow(t *testing.T) {
 	for _, tc := range []struct {
 		name, enforcement string
@@ -650,7 +651,7 @@ func TestWrapMacOSCleanRunRecordsNoFileBlockedRow(t *testing.T) {
 		{"hardened rules", "required", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			project, _, run := denialLogProject(t)
+			project, secret, run := denialLogProject(t)
 			policy := strings.Replace(config.DefaultTOML(), "allow_all = false", "allow_all = true", 1)
 			writeTestConfig(t, project, strings.Replace(policy, "\nenforcement = \"required\"", "\nenforcement = \""+tc.enforcement+"\"", 1))
 
@@ -664,20 +665,39 @@ func TestWrapMacOSCleanRunRecordsNoFileBlockedRow(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer db.Close()
-			var warnings int
-			if err := db.QueryRow(`SELECT COUNT(*) FROM events WHERE detail LIKE 'macOS denial log (best-effort):%'`).Scan(&warnings); err != nil {
-				t.Fatal(err)
+			fileBlocked := func() (int, string) {
+				t.Helper()
+				var n int
+				var details sql.NullString
+				if err := db.QueryRow(`SELECT COUNT(*), group_concat(detail, ' | ') FROM events WHERE event_type = 'file_blocked'`).Scan(&n, &details); err != nil {
+					t.Fatal(err)
+				}
+				return n, details.String
 			}
-			if warnings != 0 {
-				t.Fatalf("test premise: the denial log did not attach (%d warning rows)", warnings)
+			if n, details := fileBlocked(); n != 0 {
+				t.Fatalf("a clean /bin/echo recorded %d file_blocked rows: %s", n, details)
 			}
-			var blocked int
-			var details sql.NullString
-			if err := db.QueryRow(`SELECT COUNT(*), group_concat(detail, ' | ') FROM events WHERE event_type = 'file_blocked'`).Scan(&blocked, &details); err != nil {
-				t.Fatal(err)
+
+			// Outside the fence the device opens for writing, so a refusal
+			// inside it is the fence's.
+			if out, err := exec.Command("/bin/sh", "-c", `( exec 3>>/dev/dtracehelper )`).CombinedOutput(); err != nil {
+				t.Fatalf("test premise: unfenced write open of /dev/dtracehelper failed: %v: %s", err, out)
 			}
-			if blocked != 0 {
-				t.Fatalf("a clean /bin/echo recorded %d file_blocked rows: %s", blocked, details.String)
+			// In one session: the open is refused and unrecorded, and a
+			// forbidden write records its row, which proves this session's
+			// denial stream delivers records.
+			err = run("/bin/sh", "-c", `( exec 3>>/dev/dtracehelper ) 2>/dev/null && exit 3; printf changed 2>/dev/null >"$1" || exit 7`, "sh", secret)
+			var ec *exitCodeError
+			if errors.As(err, &ec) && ec.code == 3 {
+				t.Fatal("FENCE FAILED OPEN: write open of /dev/dtracehelper succeeded")
+			}
+			wantExitCode(t, err, 7)
+			if got, err := os.ReadFile(secret); err != nil || string(got) != "not-a-real-key" {
+				t.Fatalf("forbidden file after denied write = %q, %v; want unchanged", got, err)
+			}
+			n, details := fileBlocked()
+			if n != 1 || !strings.HasPrefix(details, "file-write") || !strings.HasSuffix(details, " "+secret) {
+				t.Fatalf("want one file_blocked row, for the forbidden write to %s, got %d: %s", secret, n, details)
 			}
 		})
 	}

@@ -239,11 +239,55 @@ func TestGenerateHardenedProfile_AddsDenialsWithoutDenyDefault(t *testing.T) {
 	if !strings.Contains(prof, "(deny file-read* file-write*") {
 		t.Errorf("hardened profile must still carry the path denylist:\n%s", prof)
 	}
-	// macOS opens /dev/dtracehelper when a program starts; the /dev write
-	// deny must re-allow it after the deny, or every run logs a denial.
-	devDeny := strings.Index(prof, "(deny file-write*\n    (subpath \"/dev\")")
-	if devDeny < 0 || !strings.Contains(prof[devDeny:], "(allow file-write-data\n") || !strings.Contains(prof[devDeny:], "    (literal \"/dev/dtracehelper\")\n") {
-		t.Errorf("hardened profile must allow file-write-data on /dev/dtracehelper after the /dev deny:\n%s", prof)
+}
+
+// TestGenerateProfile_DTraceHelperDeniedWithoutLog proves the startup open of
+// /dev/dtracehelper stays denied but unlogged wherever a logged write deny
+// would catch it, that no rule allows the device, and that a profile with
+// neither write confinement nor hardening leaves the device alone.
+func TestGenerateProfile_DTraceHelperDeniedWithoutLog(t *testing.T) {
+	const noLogDeny = `(deny file-write* file-write-data (literal "/dev/dtracehelper") (with no-log))` + "\n"
+	sensitive := t.TempDir()
+	root := t.TempDir()
+	for _, tc := range []struct {
+		name     string
+		generate func() (string, error)
+		want     int
+	}{
+		{"plain", func() (string, error) { return GenerateProfile([]string{sensitive}) }, 0},
+		{"hardened", func() (string, error) { return GenerateHardenedProfile([]string{sensitive}) }, 1},
+		{"root write confinement", func() (string, error) {
+			p, _, err := GenerateWriteConfinementProfile([]string{sensitive}, root, "read-write", false)
+			return p, err
+		}, 1},
+		{"root write confinement and hardened, tagged", func() (string, error) {
+			p, _, err := GenerateTaggedWriteConfinementProfile([]string{sensitive}, root, "read-write", true, "nocklock:s", 0)
+			return p, err
+		}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prof, err := tc.generate()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Count(prof, noLogDeny); got != tc.want {
+				t.Fatalf("no-log /dev/dtracehelper deny appears %d times, want %d:\n%s", got, tc.want, prof)
+			}
+			// The deny is the only rule that names the device: no allow does.
+			if got := strings.Count(prof, `"/dev/dtracehelper"`); got != tc.want {
+				t.Fatalf("/dev/dtracehelper is named by %d rules, want only the no-log deny:\n%s", got, prof)
+			}
+			if tc.want == 0 {
+				return
+			}
+			// Later rules win: the no-log deny must follow every logged write deny.
+			deny := strings.Index(prof, noLogDeny)
+			for _, logged := range []string{"(deny file-write*)", "(deny file-write* (with", "(subpath \"/dev\")"} {
+				if i := strings.LastIndex(prof, logged); i > deny {
+					t.Errorf("logged write deny %q follows the no-log deny:\n%s", logged, prof)
+				}
+			}
+		})
 	}
 }
 
@@ -491,10 +535,6 @@ func TestGenerateWriteConfinementProfile_EmitsRootAndRuntimeAllows(t *testing.T)
 		if !strings.Contains(profile, want) {
 			t.Errorf("profile missing runtime write allow %q:\n%s", want, profile)
 		}
-	}
-	dtrace := strings.Index(profile, `(allow file-read* file-write-data file-ioctl (literal "/dev/dtracehelper"))`)
-	if dtrace < allowWrites || dtrace > sensitiveDeny {
-		t.Errorf("profile must allow /dev/dtracehelper after the write allow and before the sensitive deny:\n%s", profile)
 	}
 
 	canonicalSensitive, err := canonicalizeForProfile(sensitive)
