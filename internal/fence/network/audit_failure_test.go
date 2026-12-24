@@ -113,9 +113,9 @@ func TestProxyBlockedRowWriteFailureIsReported(t *testing.T) {
 		}
 	})
 
-	t.Run("DNS rebind row", func(t *testing.T) {
+	t.Run("blocked address row", func(t *testing.T) {
 		p, sink := newFailingAuditProxy(t, cfg)
-		p.logDNSRebind(&dnsRebindError{host: "allowed.example", pinned: []net.IP{net.ParseIP("93.184.216.34")}, current: []net.IP{net.ParseIP("192.168.1.20")}})
+		p.logBlockedAddress("allowed.example", net.ParseIP("192.168.1.20"))
 		if sink.count() != 1 {
 			t.Fatalf("reported failures = %d, want 1", sink.count())
 		}
@@ -151,8 +151,8 @@ func TestProxyBlockedRowWaitsOutWriteLock(t *testing.T) {
 		{"allowlist denial", func(p *ProxyServer) {
 			p.logEvent(logging.EventNetworkBlocked, http.MethodGet, "blocked.example", true)
 		}},
-		{"DNS rebind", func(p *ProxyServer) {
-			p.logDNSRebind(&dnsRebindError{host: "allowed.example", pinned: []net.IP{net.ParseIP("93.184.216.34")}, current: []net.IP{net.ParseIP("192.168.1.20")}})
+		{"blocked address", func(p *ProxyServer) {
+			p.logBlockedAddress("allowed.example", net.ParseIP("192.168.1.20"))
 		}},
 		{"degrade", func(p *ProxyServer) { p.MarkDegraded("test degrade") }},
 	}
