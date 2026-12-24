@@ -401,14 +401,26 @@ func parseDuration(s string) (time.Duration, error) {
 // fileBlockedLine renders a file_blocked row whose detail is a Linux report
 // envelope as "<path> (<operation>, <reason>) by <executable>". It leaves out
 // an empty operation or reason, the brackets when both are empty, and the
-// executable unless it was observed. ok is false for any other row, and for a
-// decoded value that still holds a control character after sanitizeDetail.
+// executable unless it was observed. ok is false for any other row. It is also
+// false when the decoded path, operation, reason or executable path holds a
+// rune unicode.IsPrint rejects (control, zero-width and non-ASCII space
+// characters), or the path, operation or reason contains " by ", which could
+// fake the executable part; those rows print raw.
 func fileBlockedLine(e logging.Event) (string, bool) {
 	if e.EventType != logging.EventFileBlocked {
 		return "", false
 	}
 	d, ok := fsfence.DecodeReportDetail(e.Detail)
 	if !ok {
+		return "", false
+	}
+	notPrint := func(r rune) bool { return !unicode.IsPrint(r) }
+	for _, v := range []string{d.Report.Path, d.Report.Operation, d.Report.Reason} {
+		if strings.ContainsFunc(v, notPrint) || strings.Contains(v, " by ") {
+			return "", false
+		}
+	}
+	if strings.ContainsFunc(d.Peer.Executable.Path, notPrint) {
 		return "", false
 	}
 	var why []string
@@ -423,10 +435,6 @@ func fileBlockedLine(e logging.Event) (string, bool) {
 	}
 	if exe := d.Peer.Executable; exe.Status == "observed" && exe.Path != "" {
 		line += " by " + exe.Path
-	}
-	line = sanitizeDetail(line)
-	if strings.ContainsFunc(line, unicode.IsControl) {
-		return "", false
 	}
 	return line, true
 }
