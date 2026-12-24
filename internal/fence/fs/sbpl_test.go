@@ -228,8 +228,7 @@ func TestGenerateHardenedProfile_AddsDenialsWithoutDenyDefault(t *testing.T) {
 		"(deny mach-priv-host-port)",
 		"(deny iokit-open)",
 		"(deny system-socket)",
-		"(deny file-write*",
-		"/dev",
+		"(deny file-write*\n    (subpath \"/dev\")",
 	} {
 		if !strings.Contains(prof, want) {
 			t.Errorf("hardened profile missing %q:\n%s", want, prof)
@@ -247,23 +246,32 @@ func TestGenerateHardenedProfile_AddsDenialsWithoutDenyDefault(t *testing.T) {
 // neither write confinement nor hardening leaves the device alone.
 func TestGenerateProfile_DTraceHelperDeniedWithoutLog(t *testing.T) {
 	const noLogDeny = `(deny file-write* file-write-data (literal "/dev/dtracehelper") (with no-log))` + "\n"
+	const (
+		rootDeny      = "(deny file-write*)\n"
+		devDeny       = "(deny file-write*\n    (subpath \"/dev\"))\n"
+		taggedRoot    = `(deny file-write* (with message "nocklock:s"))` + "\n"
+		taggedDevDeny = "(deny file-write*\n    (subpath \"/dev\") (with message \"nocklock:s\"))\n"
+	)
 	sensitive := t.TempDir()
 	root := t.TempDir()
 	for _, tc := range []struct {
 		name     string
 		generate func() (string, error)
 		want     int
+		// logged lists the logged write denies the profile must hold, each
+		// ahead of the no-log deny.
+		logged []string
 	}{
-		{"plain", func() (string, error) { return GenerateProfile([]string{sensitive}) }, 0},
-		{"hardened", func() (string, error) { return GenerateHardenedProfile([]string{sensitive}) }, 1},
+		{"plain", func() (string, error) { return GenerateProfile([]string{sensitive}) }, 0, nil},
+		{"hardened", func() (string, error) { return GenerateHardenedProfile([]string{sensitive}) }, 1, []string{devDeny}},
 		{"root write confinement", func() (string, error) {
 			p, _, err := GenerateWriteConfinementProfile([]string{sensitive}, root, "read-write", false)
 			return p, err
-		}, 1},
+		}, 1, []string{rootDeny}},
 		{"root write confinement and hardened, tagged", func() (string, error) {
 			p, _, err := GenerateTaggedWriteConfinementProfile([]string{sensitive}, root, "read-write", true, "nocklock:s", 0)
 			return p, err
-		}, 1},
+		}, 1, []string{taggedRoot, taggedDevDeny}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			prof, err := tc.generate()
@@ -280,12 +288,19 @@ func TestGenerateProfile_DTraceHelperDeniedWithoutLog(t *testing.T) {
 			if tc.want == 0 {
 				return
 			}
-			// Later rules win: the no-log deny must follow every logged write deny.
+			// Later rules win: each logged write deny must stand before the no-log deny.
 			deny := strings.Index(prof, noLogDeny)
-			for _, logged := range []string{"(deny file-write*)", "(deny file-write* (with", "(subpath \"/dev\")"} {
-				if i := strings.LastIndex(prof, logged); i > deny {
+			for _, logged := range tc.logged {
+				i := strings.LastIndex(prof, logged)
+				if i < 0 {
+					t.Errorf("profile is missing logged write deny %q:\n%s", logged, prof)
+				} else if i > deny {
 					t.Errorf("logged write deny %q follows the no-log deny:\n%s", logged, prof)
 				}
+			}
+			// No other (deny file-write* rule may follow the no-log deny.
+			if last := strings.LastIndex(prof, "(deny file-write*"); last != deny {
+				t.Errorf("a (deny file-write* rule follows the no-log deny:\n%s", prof)
 			}
 		})
 	}
