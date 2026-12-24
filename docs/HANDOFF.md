@@ -6,6 +6,8 @@ No internal host names, personal names or absolute home paths: `scripts/check-pu
 
 ## What changed
 
+- 2026-12-24: `Execute()` uses `ExecuteC()` and prints the bare error only when the failed command or the root silences cobra, so each error's reason prints once (`TestCLIContractExecuteExitCodes` runs Execute in a subprocess; for an unknown command, an unknown flag and a missing wrap child it finds the reason exactly once in stderr, and for a doctor failure it checks exit 2 with empty stderr). Trust refusals of a sticky shared directory (config path, filesystem fence library path, audit state root) now advise moving out of it instead of `chmod go-w`; the refusals themselves are unchanged.
+
 - 2026-12-21: The test workflow's vulnerability scan also runs for darwin/arm64 (`GOOS=darwin GOARCH=arm64`), next to the Linux and darwin/amd64 scans. Before this, the darwin scan used the runner's architecture only, so code built only for Apple silicon was not scanned.
 
 - 2026-12-21: Cut v1.1.3 notes on next (contents in `CHANGELOG.md`). `govulncheck ./...` on the v1.1.2 tree with go1.27.4 reports all five listed advisories as reachable; on next with go1.27.5 it reports none. No contract golden or `docs/reference/cli.md` exit code changed since v1.1.2. Still open: promotion to main, tagging, publication, and the v1.1.2 to v1.1.3 run of `linux-release-acceptance.yml`.
