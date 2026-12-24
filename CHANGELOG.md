@@ -12,8 +12,6 @@ An allowed site no longer stops working in the middle of a session. NockLock use
 
 It also fixes `log --session`, which answered "No fence events recorded" for the short session ID that the log itself prints. On Linux, the fence library now loads when it sits next to the `nocklock` binary in a home folder.
 
-Nothing else about what the fence allows or blocks has changed, except for that one read-only library file.
-
 ### Added
 
 - `log --all` prints every event row on its own line, the listing as it was before this release.
