@@ -196,6 +196,9 @@ func generateProfile(sensitivePaths []string, hardened bool, writePaths []string
 		b.WriteString("    (regex #\"^/dev/tty.*$\")\n")
 		b.WriteString("    (literal \"/dev/fd\")\n")
 		b.WriteString("    (regex #\"^/dev/fd/\"))\n")
+		b.WriteString(";; macOS opens /dev/dtracehelper when a program starts; Apple's\n")
+		b.WriteString(";; system.sb allows the same operations on it.\n")
+		b.WriteString("(allow file-read* file-write-data file-ioctl (literal \"/dev/dtracehelper\"))\n")
 	}
 	writeSensitiveDeny := func() {
 		b.WriteString(";; Sensitive paths remain denied for reads and writes, including\n")
@@ -279,6 +282,7 @@ func generateProfile(sensitivePaths []string, hardened bool, writePaths []string
 		b.WriteString("    (literal \"/dev/zero\")\n")
 		b.WriteString("    (literal \"/dev/random\")\n")
 		b.WriteString("    (literal \"/dev/urandom\")\n")
+		b.WriteString("    (literal \"/dev/dtracehelper\")\n")
 		b.WriteString("    (literal \"/dev/tty\")\n")
 		b.WriteString("    (regex #\"^/dev/tty[a-z0-9]+$\")\n")
 		b.WriteString("    (regex #\"^/dev/pty[a-z0-9]+$\")\n")

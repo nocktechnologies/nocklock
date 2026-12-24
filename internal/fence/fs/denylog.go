@@ -247,8 +247,9 @@ func (t *DenialTailer) read(out io.Reader, ready chan<- struct{}) {
 }
 
 // handleLine reports one stream line. Identical operation+path pairs are
-// recorded once per session: every process trips the same startup denials, and
-// repeats would exhaust the cap before a real secret access arrives.
+// recorded once per session: a denial that every child process repeats (a
+// loop, or a startup open) would otherwise exhaust the cap before a real
+// secret access arrives.
 func (t *DenialTailer) handleLine(line []byte, seen map[Denial]struct{}, reported, overCap, repeats *int) {
 	d, ok := ParseDenial(line, t.cfg.Tag)
 	if !ok {

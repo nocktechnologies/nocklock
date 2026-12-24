@@ -239,6 +239,12 @@ func TestGenerateHardenedProfile_AddsDenialsWithoutDenyDefault(t *testing.T) {
 	if !strings.Contains(prof, "(deny file-read* file-write*") {
 		t.Errorf("hardened profile must still carry the path denylist:\n%s", prof)
 	}
+	// macOS opens /dev/dtracehelper when a program starts; the /dev write
+	// deny must re-allow it after the deny, or every run logs a denial.
+	devDeny := strings.Index(prof, "(deny file-write*\n    (subpath \"/dev\")")
+	if devDeny < 0 || !strings.Contains(prof[devDeny:], "(allow file-write-data\n") || !strings.Contains(prof[devDeny:], "    (literal \"/dev/dtracehelper\")\n") {
+		t.Errorf("hardened profile must allow file-write-data on /dev/dtracehelper after the /dev deny:\n%s", prof)
+	}
 }
 
 func TestGenerateHardenedProfile_EmptyErrors(t *testing.T) {
@@ -485,6 +491,10 @@ func TestGenerateWriteConfinementProfile_EmitsRootAndRuntimeAllows(t *testing.T)
 		if !strings.Contains(profile, want) {
 			t.Errorf("profile missing runtime write allow %q:\n%s", want, profile)
 		}
+	}
+	dtrace := strings.Index(profile, `(allow file-read* file-write-data file-ioctl (literal "/dev/dtracehelper"))`)
+	if dtrace < allowWrites || dtrace > sensitiveDeny {
+		t.Errorf("profile must allow /dev/dtracehelper after the write allow and before the sensitive deny:\n%s", profile)
 	}
 
 	canonicalSensitive, err := canonicalizeForProfile(sensitive)
