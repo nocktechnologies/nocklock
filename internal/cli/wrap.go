@@ -598,7 +598,13 @@ var wrapCmd = &cobra.Command{
 							if err != nil {
 								return fmt.Errorf("cannot resolve nocklock executable for Landlock shim: %w", err)
 							}
-							extra := landlock.ExistingExtraAllowPaths(landlockProcSelfAllowPaths()...)
+							// The loader opens the LD_PRELOAD library after Landlock
+							// applies, so grant that one file read-only: a library
+							// beside a binary in a home folder is otherwise denied.
+							// It is added directly, not through the existence filter,
+							// so a library that vanished fails the shim closed.
+							extra := append(landlock.ExistingExtraAllowPaths(landlockProcSelfAllowPaths()...),
+								landlock.AllowPath{Path: libPath, Access: landlock.AccessReadOnly})
 							spec, err := landlock.RulesFromConfig(fsCfg, extra, abi)
 							if err != nil {
 								return fmt.Errorf("failed to build Landlock rules: %w", err)

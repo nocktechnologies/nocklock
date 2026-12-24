@@ -746,6 +746,39 @@ func TestRulesFromConfigRejectsDenyPathInsideAllowRW(t *testing.T) {
 	}
 }
 
+// The wrap path grants the LD_PRELOAD library file through extra. A deny path
+// covering that file (or its folder) must still refuse the ruleset, while the
+// same grant without the deny is accepted read-only.
+func TestRulesFromConfigRejectsDenyPathCoveringExtraLibrary(t *testing.T) {
+	root := t.TempDir()
+	libDir := t.TempDir()
+	lib := filepath.Join(libDir, "libfence_fs.so")
+	if err := os.WriteFile(lib, []byte("lib"), 0o644); err != nil {
+		t.Fatalf("write library: %v", err)
+	}
+	extra := []AllowPath{{Path: lib, Access: AccessReadOnly}}
+
+	spec, err := RulesFromConfig(&fsfence.FenceConfig{Root: root, Mode: "read-write"}, extra, 5)
+	if err != nil {
+		t.Fatalf("library grant without a covering deny should be accepted: %v", err)
+	}
+	libRule, ok := findPathRule(spec.Paths, lib)
+	if !ok || libRule.Access != AccessReadOnly || libRule.Rights != RightExecute|RightReadFile {
+		t.Fatalf("library rule = %+v, want read-only execute+read-file for %s", libRule, lib)
+	}
+
+	for _, deny := range []string{lib, libDir} {
+		_, err := RulesFromConfig(&fsfence.FenceConfig{
+			Root:      root,
+			Mode:      "read-write",
+			DenyPaths: []string{deny},
+		}, extra, 5)
+		if err == nil || !strings.Contains(err.Error(), "cannot be enforced by Landlock") {
+			t.Fatalf("deny %s covering the library grant: error = %v, want Landlock enforcement rejection", deny, err)
+		}
+	}
+}
+
 // A deny path that does not overlap any granted tree needs no Landlock rule:
 // Landlock denies everything not explicitly allowed, so the config is valid.
 func TestRulesFromConfigAllowsNonOverlappingDenyPath(t *testing.T) {
