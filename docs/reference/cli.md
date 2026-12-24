@@ -24,13 +24,19 @@ Registered in `internal/cli/` (one file per command). `README.md` "Commands" has
 | `scan [path ...]` | `--env`, `--json` | `scan.go` |
 | `anchor emit [--out <file>]`, `anchor push [--file <file>]` | `--walk-timeout <dur>` | `anchor.go` |
 | `anchor enroll`, `anchor migrate` | enroll: `--acknowledge-no-legacy-history` | `anchor_v2.go` |
-| `log` | `--session`, `--blocked`, `--since`, `--json`, `--stats`, `--prune <age>` | `log.go` |
+| `log` | `--session`, `--blocked`, `--since`, `--json`, `--stats`, `--prune <age>`, `--all` | `log.go` |
 | `status`, `version` | | `status.go`, `version.go` |
 | `egress-probe [--json]` | Linux feasibility probe | `egress_probe.go` |
 | `help [command]`, `completion bash\|zsh\|fish\|powershell` | Added by cobra; `completion` subcommands take `--no-descriptions` | cobra |
 | `__landlock-exec`, `__netns-helper`, `__netns-proxy`, `__netns-host-proxy`, `__netns-child`, `__netns-cleanup`, `__netns-child-kill-watchdog`, `__probe` | Hidden internal re-exec entry points; not part of the interface, nor are their flags | `landlock_exec.go`, `netns_helper.go`, `probe.go` |
 
 There are no global flags beyond cobra's `-h`/`--help`.
+
+`log --session` takes a full session ID or its first 8 or more characters, as printed in the listing, for the listing, `--json` and `--stats`. A start that matches no session prints `no session starts with <id>` and exits `1`, also when no event log exists yet; one that matches more than one lists their full IDs and exits `1`. A value shorter than 8 characters, or a full 36-character ID with no events, matches exactly; other spellings of a UUID (braced, `urn:uuid:`, or without hyphens) are not a full ID.
+
+The text listing prints a session's `secret_blocked` rows that each hold one environment variable name as one line: how many variables were kept from the agent, which of them match the loaded config's `secrets.block` patterns (matched by the secret fence itself), and how many do not, for example `secret_blocked: 56 environment variables kept from the agent; on your block list: DEMO_API_TOKEN, GITHUB_TOKEN; the other 54 are not on your block list (add --all to list them)`; for a single variable the line ends `(add --all to list it)`. When none matches, the line says `none is on your block list`; when the block patterns cannot be loaded, it gives only the count. The block-list names come from the config `log` loads now, not the one the run used. Other `secret_blocked` rows (macOS Keychain denials, preflight scan results) keep their own line, and the footer totals still count every row. `--all` prints every row on its own line; `--json` and `--stats` are unchanged.
+
+When a run has written its `session_end` row, `wrap` prints one line to stderr with the session's `file_blocked` and `network_blocked` row counts from the event log, for example `NockLock: this run recorded 2 blocked file accesses and 1 blocked site request. See: nocklock log --blocked --session <session-id>` with the full session ID, or `NockLock: this run recorded no blocked file or site.` It counts recorded rows, so attempts the log does not see are not in it. The line never changes the exit code; it is left out when the count cannot be read, for `--dry-run`, and for a run that never started or whose `session_end` write failed.
 
 `log --blocked` includes alert-only `network_outlier` rows. Their `action=alert_only` detail means the allowed transfer continued; `log --session <id>` shows cumulative `network_bytes_out` rows by host.
 

@@ -4,8 +4,18 @@ All notable changes to NockLock will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `log --all` prints every event row on its own line, the listing as it was before this release.
+- `wrap` prints one closing line to stderr once a run has written `session_end`: the session's recorded `file_blocked` and `network_blocked` row counts (blocked file accesses and blocked site requests) and the `log --blocked --session <id>` command, with the full session ID, that lists them. It never changes the exit code.
+
+### Changed
+
+- The `log` text listing prints a session's blocked environment variable rows as one line, naming the variables that match `secrets.block` and counting the others as not on the block list. Keychain denials and preflight scan rows keep their own lines; `--json`, `--stats` and the footer totals are unchanged.
+
 ### Fixed
 
+- `log --session` accepts the first 8 or more characters of a session ID, as the listing prints it, for the listing, `--json` and `--stats`. Before, only the full ID matched, so the printed ID answered "No fence events recorded". A start that matches no session or more than one exits 1, also before any event log exists. Only the 36-character hyphenated form counts as a full ID; a braced, `urn:uuid:` or unhyphenated spelling matches no session.
 - An error's reason prints once on stderr. Before, an ordinary error printed cobra's `Error: <reason>` line and then the bare reason again. Exit codes are unchanged.
 - A trust refusal for a group- or world-writable directory with the sticky bit, such as `/tmp` or `/var/tmp`, no longer advises `chmod go-w` on it. A config path refusal advises moving the project out of that directory or setting `NOCKLOCK_ALLOW_UNTRUSTED_CONFIG` for a known-safe layout; a filesystem fence library refusal advises moving the library out of it; an audit state root refusal advises a directory the user owns. Every refusal is unchanged; other directories keep the `chmod go-w` advice.
 
