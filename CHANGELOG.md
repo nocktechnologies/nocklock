@@ -7,15 +7,15 @@ All notable changes to NockLock will be documented in this file.
 ### Added
 
 - `log --all` prints every event row on its own line, the listing as it was before this release.
-- `wrap` prints one closing line to stderr once a run has written `session_end`: the session's recorded `file_blocked` and `network_blocked` row counts and the `log --blocked --session <id>` command that lists them. It never changes the exit code.
+- `wrap` prints one closing line to stderr once a run has written `session_end`: the session's recorded `file_blocked` and `network_blocked` row counts (blocked file accesses and blocked site requests) and the `log --blocked --session <id>` command, with the full session ID, that lists them. It never changes the exit code.
 
 ### Changed
 
-- The `log` text listing prints a session's blocked environment variable rows as one line, naming the variables that match `secrets.block`. Keychain denials and preflight scan rows keep their own lines; `--json`, `--stats` and the footer totals are unchanged.
+- The `log` text listing prints a session's blocked environment variable rows as one line, naming the variables that match `secrets.block` and counting the others as not on the block list. Keychain denials and preflight scan rows keep their own lines; `--json`, `--stats` and the footer totals are unchanged.
 
 ### Fixed
 
-- `log --session` accepts the first 8 or more characters of a session ID, as the listing prints it, for the listing, `--json` and `--stats`. Before, only the full ID matched, so the printed ID answered "No fence events recorded". A start that matches no session or more than one exits 1.
+- `log --session` accepts the first 8 or more characters of a session ID, as the listing prints it, for the listing, `--json` and `--stats`. Before, only the full ID matched, so the printed ID answered "No fence events recorded". A start that matches no session or more than one exits 1, also before any event log exists.
 
 ## [1.1.3] - 2026-12-21
 
