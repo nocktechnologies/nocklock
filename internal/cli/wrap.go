@@ -1252,6 +1252,9 @@ var wrapCmd = &cobra.Command{
 		}
 
 		childErr := child.Run()
+		// The child has ended. A stderr whose reader is gone must not let SIGPIPE
+		// kill wrap here and replace the child's exit code.
+		signal.Ignore(syscall.SIGPIPE)
 
 		if denialTailer != nil {
 			denialTailer.Stop()
@@ -1330,9 +1333,6 @@ func writeRunSummary(w io.Writer, logger *logging.Logger, sessionID string) {
 	if err != nil {
 		return
 	}
-	// The child has ended. A stderr whose reader is gone must not let SIGPIPE
-	// kill wrap here and replace the child's exit code.
-	signal.Ignore(syscall.SIGPIPE)
 	var parts []string
 	for _, c := range []struct {
 		n           int

@@ -407,8 +407,9 @@ func TestWrapClosingLineKeepsExitCodeOnClosedStderr(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The child signals that it runs, then waits until the reader is gone.
-	script := `: > "$0"; while [ ! -e "$1" ]; do sleep 0.01; done; exit 3`
+	// The child signals that it runs, then waits until the reader is gone. The
+	// loop is bounded so the shell ends by itself (exit 9) if the test stops early.
+	script := `: > "$0"; i=0; while [ ! -e "$1" ]; do i=$((i+1)); [ "$i" -gt 3000 ] && exit 9; sleep 0.01; done; exit 3`
 	cmd := exec.Command(exe, contractExecuteArg, "wrap", "--", "/bin/sh", "-c", script, started, release)
 	cmd.Dir = projectRoot
 	cmd.Stderr = w
