@@ -49,7 +49,7 @@ func (p *ProxyServer) handleConnect(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Dial the destination before hijacking so we can respond with 502 cleanly on failure.
-	// p.dial defaults to safeDial, which validates the resolved IP is not loopback/private.
+	// p.dial defaults to checkedDial, which validates the resolved IPs are not loopback/private.
 	dialCtx := r.Context()
 	if stopCtx != nil {
 		ctx, cancel := context.WithCancel(dialCtx)

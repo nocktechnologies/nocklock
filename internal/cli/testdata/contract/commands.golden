@@ -41,6 +41,7 @@ nocklock init hidden=false aliases=[]
   --diff shorthand="" bool default="false"
   --runtime shorthand="" string default=""
 nocklock log hidden=false aliases=[]
+  --all shorthand="" bool default="false"
   --blocked shorthand="" bool default="false"
   --json shorthand="" bool default="false"
   --prune shorthand="" string default=""

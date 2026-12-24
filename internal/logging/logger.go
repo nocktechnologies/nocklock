@@ -1235,6 +1235,33 @@ func (l *Logger) Query(opts QueryOptions) ([]Event, error) {
 	return events, nil
 }
 
+// SessionIDsWithPrefix returns the distinct session IDs that start with
+// prefix, sorted. It is a range scan on the session_id index: no valid
+// UTF-8 text holds the byte 0xff, so every ID that starts with prefix sorts
+// at or after prefix and before prefix+"\xff".
+func (l *Logger) SessionIDsWithPrefix(prefix string) ([]string, error) {
+	rows, err := l.db.Query(
+		"SELECT DISTINCT session_id FROM events WHERE session_id >= ? AND session_id < ? ORDER BY session_id",
+		prefix, prefix+"\xff",
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query session IDs: %w", err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("failed to scan session ID: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("error iterating session IDs: %w", err)
+	}
+	return ids, nil
+}
+
 // Stats returns aggregate counts. If sessionID is empty, stats cover all sessions.
 func (l *Logger) Stats(sessionID string) (*Stats, error) {
 	where := ""

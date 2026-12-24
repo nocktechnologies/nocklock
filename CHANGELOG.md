@@ -4,6 +4,32 @@ All notable changes to NockLock will be documented in this file.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-24
+
+NockLock 1.2.0 shows you what the fence stopped. When a run ends, `wrap` prints one line with the number of blocked file accesses and blocked site requests it recorded, and the command that lists them. The log now reads as plain lines instead of JSON and one row per variable.
+
+An allowed site no longer stops working in the middle of a session. NockLock used to refuse a site when its DNS answer changed, which large sites such as GitHub do all the time, and recorded it as blocked. It now checks each address when it connects: a private or metadata address is still refused.
+
+It also fixes `log --session`, which answered "No fence events recorded" for the short session ID that the log itself prints. On Linux, the fence library now loads when it sits next to the `nocklock` binary in a home folder.
+
+### Added
+
+- `log --all` prints every event row on its own line, the listing as it was before this release.
+- `wrap` prints one closing line to stderr once a run has written `session_end`: the session's recorded `file_blocked` and `network_blocked` row counts (blocked file accesses and blocked site requests) and the `log --blocked --session <id>` command, with the full session ID, that lists them. It never changes the exit code.
+
+### Changed
+
+- The `log` text listing prints a session's blocked environment variable rows as one line, naming the variables that match `secrets.block` and counting the others as not on the block list. Keychain denials and preflight scan rows keep their own lines; `--json`, `--stats` and the footer totals are unchanged.
+- The `log` text listing prints a Linux `file_blocked` row as one line: the path, then the operation and reason, for example `file_blocked: /home/me/notes/private.txt (open, outside allowed directory)`, instead of the collector's JSON report. macOS rows, other details, JSON that does not decode, and a report whose path, operation or reason holds a character that is not printable (control, zero-width or special space characters) print as before. `--all` and `--json` show the full row, including the program when NockLock could see it; `--stats`, the footer totals and the stored row are unchanged.
+
+### Fixed
+
+- An allowed site whose DNS answer changes keeps working for the whole session. Before, the proxy kept the first address set it resolved for a host and refused the host with a `dns_rebind` row when a later lookup returned a different set, so `git push` to GitHub failed with 502 after about a minute. The address pin is gone: every dial resolves the host again, checks every address in the answer, and dials only those checked addresses, never the name. An entry that is not a plain IP address, such as a zone-scoped IPv6 address, is skipped and never dialed. That address check is what stops an allowed name from later pointing at a private or metadata address: an answer with any address in a blocked range is refused before any address is dialed, and writes one `network_blocked` row, `blocked_address host=<host> ip=<ip>`. A row that cannot be written still fails the run with exit 2.
+- Linux: `wrap` loads `libfence_fs.so` when it sits next to the `nocklock` binary in a folder outside `filesystem.root` and the default grants, such as a home folder. Landlock now grants that one library file read-only. Before, ld.so printed "cannot be preloaded" for every command, requests to allowed sites failed because the library carries the proxy bridge, and blocked files were not recorded. A `filesystem.deny` covering the library stops `wrap` before the child starts, with exit 1. A library path that contains a space, a colon or a dollar sign, which the Linux loader cannot use, stops `wrap` before the child starts and fails the `doctor` filesystem check, with an error that says to move `nocklock` and `libfence_fs.so` to a folder without them.
+- `log --session` accepts the first 8 or more characters of a session ID, as the listing prints it, for the listing, `--json` and `--stats`. Before, only the full ID matched, so the printed ID answered "No fence events recorded". A start that matches no session or more than one exits 1, also before any event log exists. Only the 36-character hyphenated form counts as a full ID; a braced, `urn:uuid:` or unhyphenated spelling matches no session.
+- An error's reason prints once on stderr. Before, an ordinary error printed cobra's `Error: <reason>` line and then the bare reason again. Exit codes are unchanged.
+- A trust refusal for a group- or world-writable directory with the sticky bit, such as `/tmp` or `/var/tmp`, no longer advises `chmod go-w` on it. A config path refusal advises moving the project out of that directory or setting `NOCKLOCK_ALLOW_UNTRUSTED_CONFIG` for a known-safe layout; a filesystem fence library refusal advises moving the library out of it; an audit state root refusal advises a directory the user owns. Every refusal is unchanged; other directories keep the `chmod go-w` advice.
+
 ## [1.1.3] - 2026-12-21
 
 NockLock 1.1.3 is a security patch: binaries are built with Go 1.27.5, which fixes five Go standard-library advisories reachable from NockLock. v1.1.2 binaries were built with go1.27.4.

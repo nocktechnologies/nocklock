@@ -42,6 +42,30 @@ func observePeerExecutable(pid int32, readlink func(string) (string, error)) pee
 	return peerExecutable{Status: "observed", Path: path}
 }
 
+// ReportDetail is the versioned signed-detail envelope Detail writes for a
+// report received by the collector: the child's report and the connection
+// peer snapshot, kept apart.
+type ReportDetail struct {
+	Version int        `json:"version"`
+	Report  FenceEvent `json:"report"`
+	Peer    struct {
+		CredentialsStatus string           `json:"credentials_status"`
+		Credentials       *peerCredentials `json:"credentials,omitempty"`
+		Executable        peerExecutable   `json:"executable"`
+	} `json:"connection_peer"`
+}
+
+// DecodeReportDetail parses a signed detail written by Detail. It reports
+// false for any other detail: legacy text, another version, a report without
+// a path, or JSON that does not decode.
+func DecodeReportDetail(detail string) (ReportDetail, bool) {
+	var d ReportDetail
+	if err := json.Unmarshal([]byte(detail), &d); err != nil || d.Version != 1 || d.Report.Path == "" {
+		return ReportDetail{}, false
+	}
+	return d, true
+}
+
 // Detail returns the signed-detail payload for an interposer report. Reports
 // received by the collector use a versioned envelope separating child claims
 // from the connection peer snapshot. A peer identifies the connector, not each
@@ -56,15 +80,7 @@ func (e FenceEvent) Detail() string {
 		captured := e.peer.credentials
 		credentials = &captured
 	}
-	detail := struct {
-		Version int        `json:"version"`
-		Report  FenceEvent `json:"report"`
-		Peer    struct {
-			CredentialsStatus string           `json:"credentials_status"`
-			Credentials       *peerCredentials `json:"credentials,omitempty"`
-			Executable        peerExecutable   `json:"executable"`
-		} `json:"connection_peer"`
-	}{Version: 1, Report: e}
+	detail := ReportDetail{Version: 1, Report: e}
 	detail.Peer.CredentialsStatus = e.peer.credentialsStatus
 	detail.Peer.Credentials = credentials
 	detail.Peer.Executable = e.peer.executable

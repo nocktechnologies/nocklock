@@ -343,3 +343,40 @@ func TestConnectionPeerSignedDetailAndLegacyTrail(t *testing.T) {
 		})
 	}
 }
+
+func TestDetailBytesAndDecode(t *testing.T) {
+	report := FenceEvent{Type: "fs", Action: "blocked", Path: "/private/key", Operation: "open", Reason: "denied path", Timestamp: "t1"}
+	for _, tc := range []struct {
+		name string
+		peer connectionPeer
+		want string
+	}{
+		{"captured", testConnectionPeer(), `{"version":1,"report":{"type":"fs","action":"blocked","path":"/private/key","operation":"open","reason":"denied path","timestamp":"t1"},"connection_peer":{"credentials_status":"captured","credentials":{"pid":123,"uid":0,"gid":456},"executable":{"status":"observed","path":"/collector/observed"}}}`},
+		{"unavailable", unavailableConnectionPeer(), `{"version":1,"report":{"type":"fs","action":"blocked","path":"/private/key","operation":"open","reason":"denied path","timestamp":"t1"},"connection_peer":{"credentials_status":"unavailable","executable":{"status":"credentials_unavailable"}}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			event := report
+			event.peer, event.hasPeer = tc.peer, true
+			got := event.Detail()
+			if got != tc.want {
+				t.Fatalf("signed detail bytes changed:\n got %s\nwant %s", got, tc.want)
+			}
+			decoded, ok := DecodeReportDetail(got)
+			if !ok || decoded.Report != report || decoded.Peer.Executable != tc.peer.executable || decoded.Peer.CredentialsStatus != tc.peer.credentialsStatus {
+				t.Fatalf("decode lost fields: %+v, %v", decoded, ok)
+			}
+		})
+	}
+	for _, detail := range []string{
+		"op=open path=/old reason=denied path",
+		"file-read-data /etc/shadow",
+		`{"version":2,"report":{"path":"/x"}}`,
+		`{"version":1,"report":{"path":""}}`,
+		`{"version":1,"report":{"path":"/x"}} trailing`,
+		`{"version":1,"report":{"path":7}}`,
+	} {
+		if _, ok := DecodeReportDetail(detail); ok {
+			t.Errorf("decoded a detail that is not a version 1 report with a path: %q", detail)
+		}
+	}
+}

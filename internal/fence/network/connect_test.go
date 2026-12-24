@@ -13,7 +13,7 @@ import (
 )
 
 // unsafeDial is a test-only dialer that allows loopback connections.
-// This bypasses safeDial's SSRF protection so tests can use local TCP servers.
+// This bypasses checkedDial's SSRF protection so tests can use local TCP servers.
 func unsafeDial(ctx context.Context, network, addr string) (net.Conn, error) {
 	return (&net.Dialer{}).DialContext(ctx, network, addr)
 }
@@ -60,7 +60,7 @@ func TestCONNECTAllowedReturns200(t *testing.T) {
 	}()
 
 	// Use "localhost" in the allowlist. Inject unsafeDial so the proxy can connect
-	// back to our local target (safeDial blocks loopback by design).
+	// back to our local target (checkedDial blocks loopback by design).
 	p := makeProxy([]string{"localhost"})
 	p.dialFunc = unsafeDial
 	addr, err := p.Start()

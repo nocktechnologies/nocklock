@@ -38,13 +38,19 @@ func Execute() {
 	if lease != nil {
 		defer lease.Close()
 	}
-	if err := rootCmd.Execute(); err != nil {
+	if cmd, err := rootCmd.ExecuteC(); err != nil {
 		var exitErr *exitCodeError
-		if !errors.As(err, &exitErr) {
+		if !errors.As(err, &exitErr) && !cobraPrintedError(cmd) {
 			fmt.Fprintln(os.Stderr, err)
 		}
 		os.Exit(exitCode(err))
 	}
+}
+
+// cobraPrintedError reports whether cobra already wrote "Error: <reason>" for
+// the failed command: it does unless that command or the root silences errors.
+func cobraPrintedError(cmd *cobra.Command) bool {
+	return !cmd.SilenceErrors && !rootCmd.SilenceErrors
 }
 
 // exitCode returns the process exit code for a command's error: 0 for nil,

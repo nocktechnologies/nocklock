@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/nocktechnologies/nocklock/internal/config"
-	"github.com/nocktechnologies/nocklock/internal/logging"
 )
 
 func makeProxy(allowList []string) *ProxyServer {
@@ -293,7 +292,7 @@ func TestIsBlockedIP(t *testing.T) {
 		{"8.8.8.8", false},              // public
 		{"2001:4860:4860::8888", false}, // public IPv6
 		// 198.51.100.0/24 is TEST-NET-2 (documentation range, not routable in production,
-		// but not in any standard blocked range so safeDial allows it).
+		// but not in any standard blocked range so checkedDial allows it).
 		{"198.51.100.1", false},
 	}
 	for _, tc := range cases {
@@ -345,8 +344,9 @@ func TestIsBlockedIPAllowPrivateStillBlocksLinkLocalMetadata(t *testing.T) {
 	}
 }
 
-// TestSafeDialBlocksLoopback verifies safeDial refuses loopback addresses.
-func TestSafeDialBlocksLoopback(t *testing.T) {
+// TestCheckedDialBlocksLoopback verifies the proxy's default dial refuses
+// loopback addresses.
+func TestCheckedDialBlocksLoopback(t *testing.T) {
 	// Start a real server on localhost to confirm the refusal is about IP, not connectivity.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -354,9 +354,10 @@ func TestSafeDialBlocksLoopback(t *testing.T) {
 	}
 	defer ln.Close()
 
-	_, err = safeDial(t.Context(), "tcp", ln.Addr().String())
-	if err == nil {
-		t.Error("safeDial should have refused loopback address, but succeeded")
+	p := makeProxy([]string{"127.0.0.1"})
+	_, err = p.dial(t.Context(), "tcp", ln.Addr().String())
+	if err == nil || !strings.Contains(err.Error(), "blocked range") {
+		t.Errorf("checkedDial error = %v, want a blocked-range refusal of the loopback address", err)
 	}
 }
 
@@ -480,53 +481,6 @@ func TestWaitForProxyReadyFailsUnresponsiveProxy(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed < timeout/2 || elapsed > time.Second {
 		t.Fatalf("WaitForProxyReady() elapsed = %s, want a timeout near %s", elapsed, timeout)
-	}
-}
-
-func TestCachedSafeDialLogsDNSRebind(t *testing.T) {
-	projectRoot := t.TempDir()
-	logger, err := logging.NewLogger(filepath.Join(projectRoot, ".nock", "events.db"), "")
-	if err != nil {
-		t.Fatalf("NewLogger() error: %v", err)
-	}
-	defer logger.Close()
-
-	callCount := 0
-	resolver := func(_ context.Context, _ string) ([]string, error) {
-		callCount++
-		if callCount == 1 {
-			return []string{"93.184.216.34"}, nil
-		}
-		return []string{"192.168.1.20"}, nil
-	}
-
-	p := NewProxyServer(config.NetworkConfig{Allow: []string{"target.com"}}, logger, "sess-dns-rebind")
-	p.dnsCache = newDNSCacheWithResolver(resolver)
-
-	if _, err := p.dnsCache.LookupOrResolve(t.Context(), "target.com"); err != nil {
-		t.Fatalf("initial lookup should pin: %v", err)
-	}
-	_, err = p.cachedSafeDial(t.Context(), "tcp", "target.com:443")
-	if err == nil {
-		t.Fatal("cachedSafeDial should block rebinding")
-	}
-
-	blocked := true
-	events, err := logger.Query(logging.QueryOptions{
-		Blocked:   &blocked,
-		SessionID: stringPtr("sess-dns-rebind"),
-	})
-	if err != nil {
-		t.Fatalf("query events: %v", err)
-	}
-	if len(events) != 1 {
-		t.Fatalf("expected 1 blocked event, got %d: %+v", len(events), events)
-	}
-	if events[0].EventType != logging.EventNetworkBlocked {
-		t.Fatalf("event type = %s, want %s", events[0].EventType, logging.EventNetworkBlocked)
-	}
-	if !strings.Contains(events[0].Detail, "dns_rebind host=target.com") {
-		t.Fatalf("event detail should mention dns_rebind, got %q", events[0].Detail)
 	}
 }
 

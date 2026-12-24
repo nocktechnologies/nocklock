@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -382,12 +383,14 @@ var wrapCmd = &cobra.Command{
 			// Join the proxy before the close even on early-return paths that never
 			// reached the inline stop; idempotent via sync.Once.
 			drainProxy()
-			if !closeRunEligible(runSessionStarted, runProxyDrainExceeded, runSessionEndFailed, runSessionEnded) {
-				return
+			if closeRunEligible(runSessionStarted, runProxyDrainExceeded, runSessionEndFailed, runSessionEnded) {
+				covered, err := logger.CloseRun(sessionID, runEndReason)
+				if err != nil {
+					fmt.Fprintf(cmd.ErrOrStderr(), "NockLock: warning: failed to write signed session close for run %s (%d rows covered): %v — the run will read unclosed\n", sessionID, covered, err)
+				}
 			}
-			covered, err := logger.CloseRun(sessionID, runEndReason)
-			if err != nil {
-				fmt.Fprintf(cmd.ErrOrStderr(), "NockLock: warning: failed to write signed session close for run %s (%d rows covered): %v — the run will read unclosed\n", sessionID, covered, err)
+			if runSessionEnded {
+				writeRunSummary(cmd.ErrOrStderr(), logger, sessionID)
 			}
 		}()
 		// Log config loaded with project name.
@@ -595,7 +598,13 @@ var wrapCmd = &cobra.Command{
 							if err != nil {
 								return fmt.Errorf("cannot resolve nocklock executable for Landlock shim: %w", err)
 							}
-							extra := landlock.ExistingExtraAllowPaths(landlockProcSelfAllowPaths()...)
+							// The loader opens the LD_PRELOAD library after Landlock
+							// applies, so grant that one file read-only: a library
+							// beside a binary in a home folder is otherwise denied.
+							// It is added directly, not through the existence filter,
+							// so a library that vanished fails the shim closed.
+							extra := append(landlock.ExistingExtraAllowPaths(landlockProcSelfAllowPaths()...),
+								landlock.AllowPath{Path: libPath, Access: landlock.AccessReadOnly})
 							spec, err := landlock.RulesFromConfig(fsCfg, extra, abi)
 							if err != nil {
 								return fmt.Errorf("failed to build Landlock rules: %w", err)
@@ -1249,6 +1258,9 @@ var wrapCmd = &cobra.Command{
 		}
 
 		childErr := child.Run()
+		// The child has ended. A stderr whose reader is gone must not let SIGPIPE
+		// kill wrap here and replace the child's exit code.
+		signal.Ignore(syscall.SIGPIPE)
 
 		if denialTailer != nil {
 			denialTailer.Stop()
@@ -1316,6 +1328,37 @@ var wrapCmd = &cobra.Command{
 
 		return endSession("exit_code=0", false, "clean", nil)
 	},
+}
+
+// writeRunSummary prints the closing line of a run that wrote session_end:
+// how many file_blocked and network_blocked rows the event log holds for the
+// session. It says "recorded" because the log does not see every attempt. If
+// the count cannot be read it prints nothing; it never changes the exit code.
+func writeRunSummary(w io.Writer, logger *logging.Logger, sessionID string) {
+	s, err := logger.Stats(sessionID)
+	if err != nil {
+		return
+	}
+	var parts []string
+	for _, c := range []struct {
+		n           int
+		one, plural string
+	}{
+		{s.ByType[logging.EventFileBlocked], "blocked file access", "blocked file accesses"},
+		{s.ByType[logging.EventNetworkBlocked], "blocked site request", "blocked site requests"},
+	} {
+		switch {
+		case c.n == 1:
+			parts = append(parts, "1 "+c.one)
+		case c.n > 1:
+			parts = append(parts, fmt.Sprintf("%d %s", c.n, c.plural))
+		}
+	}
+	if len(parts) == 0 {
+		fmt.Fprintln(w, "NockLock: this run recorded no blocked file or site.")
+		return
+	}
+	fmt.Fprintf(w, "NockLock: this run recorded %s. See: nocklock log --blocked --session %s\n", strings.Join(parts, " and "), sessionID)
 }
 
 // closeRunEligible reports whether a run that has started should receive its
@@ -1912,6 +1955,12 @@ func findTrustedLibFenceFS(exePath, workingDir string, extraCandidates []string,
 		}
 		if err != nil {
 			return "", fmt.Errorf("cannot inspect trusted filesystem fence library candidate %q: %w; refusing to launch with an unsafe LD_PRELOAD path", abs, err)
+		}
+		// ld.so splits LD_PRELOAD on spaces and colons and expands $ORIGIN,
+		// $LIB and $PLATFORM in it, so such a path would not load as written;
+		// refuse it like an unsafe candidate.
+		if strings.ContainsAny(canonical, " :$") {
+			return "", fmt.Errorf("filesystem fence library path %q contains a space, a colon or a dollar sign, which the Linux loader cannot use; move nocklock and libfence_fs.so to a folder without them", canonical)
 		}
 		return canonical, nil
 	}

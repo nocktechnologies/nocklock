@@ -90,53 +90,6 @@ func isBlockedIP(ip net.IP, allowPrivateRanges bool) bool {
 		ip.IsPrivate()
 }
 
-// safeDial resolves addr, rejects loopback/private IPs (SSRF prevention),
-// and dials the first safe address. It matches the http.Transport.DialContext signature.
-// Deprecated: use ProxyServer.cachedSafeDial for session-scoped DNS pinning.
-func safeDial(ctx context.Context, network, addr string) (net.Conn, error) {
-	return dialWithCache(ctx, network, addr, nil, false)
-}
-
-// dialWithCache is the core dial implementation shared by safeDial and ProxyServer.
-// cache may be nil (no DNS pinning). allowPrivateRanges controls private IP blocking.
-func dialWithCache(ctx context.Context, network, addr string, cache *DNSCache, allowPrivateRanges bool) (net.Conn, error) {
-	host, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		return nil, fmt.Errorf("NockLock: invalid address %q: %w", addr, err)
-	}
-
-	var ips []net.IP
-	if cache != nil {
-		ips, err = cache.LookupOrResolve(ctx, host)
-		if err != nil {
-			return nil, fmt.Errorf("NockLock: DNS lookup failed for %q: %w", host, err)
-		}
-	} else {
-		rawAddrs, lookupErr := net.DefaultResolver.LookupHost(ctx, host)
-		if lookupErr != nil {
-			return nil, fmt.Errorf("NockLock: DNS lookup failed for %q: %w", host, lookupErr)
-		}
-		for _, raw := range rawAddrs {
-			if ip := net.ParseIP(raw); ip != nil {
-				ips = append(ips, ip)
-			}
-		}
-	}
-
-	for _, ip := range ips {
-		if isBlockedIP(ip, allowPrivateRanges) {
-			return nil, fmt.Errorf("NockLock: resolved address %s is in a blocked range", ip)
-		}
-		conn, dialErr := (&net.Dialer{Timeout: 30 * time.Second}).DialContext(
-			ctx, network, net.JoinHostPort(ip.String(), port),
-		)
-		if dialErr == nil {
-			return conn, nil
-		}
-	}
-	return nil, fmt.Errorf("NockLock: could not connect to %q: all resolved addresses failed", host)
-}
-
 // DialFunc matches the signature expected by http.Transport.DialContext.
 type DialFunc func(ctx context.Context, network, addr string) (net.Conn, error)
 
@@ -164,15 +117,19 @@ type ProxyServer struct {
 	allowAll            bool
 	allowPrivateRanges  bool
 	requireDurableAudit bool
-	dnsCache            *DNSCache
-	logger              *logging.Logger
-	bytesOut            *BytesOutRecorder
-	sessionID           string
-	server              *http.Server
-	transport           *http.Transport
-	shutdownTimeout     time.Duration // test seam; defaults to five seconds
+	// resolve and dialAddr are the DNS lookup and the dial to one checked
+	// address that checkedDial uses. Test seams; nil means the system
+	// resolver and a 30-second net.Dialer.
+	resolve         func(ctx context.Context, host string) ([]string, error)
+	dialAddr        DialFunc
+	logger          *logging.Logger
+	bytesOut        *BytesOutRecorder
+	sessionID       string
+	server          *http.Server
+	transport       *http.Transport
+	shutdownTimeout time.Duration // test seam; defaults to five seconds
 	// dialFunc is used by handleConnect to establish upstream connections.
-	// Defaults to cachedSafeDial which uses the session DNS cache. Overridable in tests.
+	// Defaults to checkedDial. Overridable in tests.
 	dialFunc DialFunc
 	degraded atomic.Bool
 	// lookback is nil unless EnableLookback was given rules.
@@ -186,7 +143,7 @@ type ProxyServer struct {
 }
 
 // SetBlockedWriteFailureHandler installs fn to receive the event type and
-// error of every blocked audit row (a denied request, a look-back denial, a DNS rebind, a
+// error of every blocked audit row (a denied request, a look-back denial, a blocked resolved address, a
 // degrade) or bytes-out row that the proxy could not write. wrap passes its run-level audit
 // recorder here, so a lost blocked row fails the run with exit 2. fn runs
 // inline on the request path and must not block. It also reports failed
@@ -215,14 +172,13 @@ func NewProxyServer(cfg config.NetworkConfig, logger *logging.Logger, sessionID 
 		allowAll:            cfg.AllowAll,
 		allowPrivateRanges:  cfg.AllowPrivateRanges,
 		requireDurableAudit: cfg.RequireDurableAudit,
-		dnsCache:            NewDNSCache(),
 		logger:              logger,
 		sessionID:           sessionID,
 		connects:            make(map[net.Conn]net.Conn),
 		upstreams:           make(map[*countingConn]struct{}),
 		shutdownTimeout:     5 * time.Second,
 	}
-	p.dialFunc = p.cachedSafeDial
+	p.dialFunc = p.checkedDial
 	if logger != nil {
 		p.bytesOut = NewBytesOutRecorder(logger, sessionID)
 	}
@@ -254,17 +210,51 @@ func NewProxyServerAt(cfg config.NetworkConfig, logger *logging.Logger, sessionI
 	return p
 }
 
-// cachedSafeDial is the ProxyServer's dial function that uses the session DNS cache
-// and respects the allowPrivateRanges setting.
-func (p *ProxyServer) cachedSafeDial(ctx context.Context, network, addr string) (net.Conn, error) {
-	conn, err := dialWithCache(ctx, network, addr, p.dnsCache, p.allowPrivateRanges)
+// checkedDial resolves the host of addr on every call, checks every resolved
+// address with isBlockedIP, and dials only when all of them pass. It dials the
+// checked addresses in turn, never the name, so a later DNS answer that points
+// an allowed name at a private or metadata address is refused here. A blocked
+// address writes one network_blocked row.
+func (p *ProxyServer) checkedDial(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
-		var rebindErr *dnsRebindError
-		if errors.As(err, &rebindErr) {
-			p.logDNSRebind(rebindErr)
-		}
+		return nil, fmt.Errorf("NockLock: invalid address %q: %w", addr, err)
 	}
-	return conn, err
+	resolve, dialAddr := p.resolve, p.dialAddr
+	if resolve == nil {
+		resolve = net.DefaultResolver.LookupHost
+	}
+	if dialAddr == nil {
+		dialAddr = (&net.Dialer{Timeout: 30 * time.Second}).DialContext
+	}
+	rawAddrs, err := resolve(ctx, host)
+	if err != nil {
+		return nil, fmt.Errorf("NockLock: DNS lookup failed for %q: %w", host, err)
+	}
+	ips := make([]net.IP, 0, len(rawAddrs))
+	for _, raw := range rawAddrs {
+		ip := net.ParseIP(raw)
+		if ip == nil {
+			continue
+		}
+		if isBlockedIP(ip, p.allowPrivateRanges) {
+			p.logBlockedAddress(host, ip)
+			return nil, fmt.Errorf("NockLock: %q resolved to %s, which is in a blocked range", host, ip)
+		}
+		ips = append(ips, ip)
+	}
+	if len(ips) == 0 {
+		return nil, fmt.Errorf("NockLock: DNS answer for %q holds no usable address", host)
+	}
+	var dialErrs []error
+	for _, ip := range ips {
+		conn, dialErr := dialAddr(ctx, network, net.JoinHostPort(ip.String(), port))
+		if dialErr == nil {
+			return conn, nil
+		}
+		dialErrs = append(dialErrs, dialErr)
+	}
+	return nil, fmt.Errorf("NockLock: could not connect to %q: all resolved addresses failed: %w", host, errors.Join(dialErrs...))
 }
 
 // Start binds to 127.0.0.1:0 (OS assigns the port) and begins serving.
@@ -457,18 +447,16 @@ func (p *ProxyServer) Stop() error {
 	return err
 }
 
-// dial dials addr using p.dialFunc, falling back to safeDial if unset.
+// dial dials addr using p.dialFunc, falling back to checkedDial if unset.
 func (p *ProxyServer) dial(ctx context.Context, network, addr string) (net.Conn, error) {
 	if p.degraded.Load() {
 		return nil, fmt.Errorf("NockLock: network proxy is degraded; refusing connection to %s", addr)
 	}
-	var conn net.Conn
-	var err error
-	if p.dialFunc != nil {
-		conn, err = p.dialFunc(ctx, network, addr)
-	} else {
-		conn, err = safeDial(ctx, network, addr)
+	dialFunc := p.dialFunc
+	if dialFunc == nil {
+		dialFunc = p.checkedDial
 	}
+	conn, err := dialFunc(ctx, network, addr)
 	if err != nil {
 		return conn, err
 	}
@@ -673,16 +661,15 @@ func WaitForProxyReadyUnix(ctx context.Context, unixSocketPath string, timeout t
 	}
 }
 
-func (p *ProxyServer) logDNSRebind(err *dnsRebindError) {
-	if p.logger == nil || err == nil {
+func (p *ProxyServer) logBlockedAddress(host string, ip net.IP) {
+	if p.logger == nil {
 		return
 	}
 	p.writeBlockedRow(logging.Event{
 		Timestamp: time.Now(),
 		EventType: logging.EventNetworkBlocked,
 		Category:  "network",
-		Detail: fmt.Sprintf("dns_rebind host=%s pinned=%s current=%s",
-			err.host, formatIPs(err.pinned), formatIPs(err.current)),
+		Detail:    fmt.Sprintf("blocked_address host=%s ip=%s", host, ip),
 		Blocked:   true,
 		SessionID: p.sessionID,
 	})
