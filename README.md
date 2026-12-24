@@ -154,6 +154,7 @@ Kernel enforcement and event collection have different coverage. A signed, hash-
 - Allowed file reads and writes.
 - File denials that bypass the Linux interposer (static binaries, raw syscalls, children that clear `LD_PRELOAD`). Where Landlock is engaged, the kernel still denies those opens but writes no row. Where Landlock is off or degraded, they are not denied either (see "Philosophy").
 - macOS file denials the unified log drops under load. Capture there is best effort.
+- macOS write denials on `/dev/dtracehelper`, which every program opens for writing at startup. Seatbelt denies every write operation on that device with `no-log` when the root write rules or the hardened rules are active, so a clean run records no blocked file, and a deliberate write to the device is denied without a row (`internal/fence/fs/sbpl.go`).
 - Packets dropped by the kernel floor (the netns default-drop floor at `KERNEL` egress, and the Seatbelt network deny). No per-attempt row today (design card N11634).
 - Seccomp `socket()` denials. The filter returns a plain `EPERM` with no log action, so the child sees the error and no row is written (`internal/fence/syscallfence/seccomp_linux.go`).
 - The Seatbelt `mach-lookup` deny of `com.apple.mDNSResponder` and `com.apple.mDNSResponderHelper`. The denial tailer keeps file operations and recognized Keychain service denials, but not resolver denials (`internal/fence/fs/denylog.go`).
