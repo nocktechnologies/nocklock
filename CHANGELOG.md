@@ -7,7 +7,7 @@ All notable changes to NockLock will be documented in this file.
 ### Fixed
 
 - An error's reason prints once on stderr. Before, an ordinary error printed cobra's `Error: <reason>` line and then the bare reason again. Exit codes are unchanged.
-- A trust refusal for a group- or world-writable directory with the sticky bit, such as `/tmp` or `/var/tmp`, no longer advises `chmod go-w` on it. A config path refusal advises moving the project out of that directory or setting `NOCKLOCK_ALLOW_UNTRUSTED_CONFIG` for a known-safe layout; a filesystem fence library refusal advises installing the library outside it; an audit state root refusal advises a directory the user owns. Every refusal is unchanged; other directories keep the `chmod go-w` advice.
+- A trust refusal for a group- or world-writable directory with the sticky bit, such as `/tmp` or `/var/tmp`, no longer advises `chmod go-w` on it. A config path refusal advises moving the project out of that directory or setting `NOCKLOCK_ALLOW_UNTRUSTED_CONFIG` for a known-safe layout; a filesystem fence library refusal advises moving the library out of it; an audit state root refusal advises a directory the user owns. Every refusal is unchanged; other directories keep the `chmod go-w` advice.
 
 ## [1.1.3] - 2026-12-21
 
