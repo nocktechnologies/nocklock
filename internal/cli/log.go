@@ -295,10 +295,15 @@ func addLogFlags(fs *pflag.FlagSet) {
 // an ID: the listing prints this many characters of each session ID.
 const minSessionPrefix = 8
 
+// fullSessionIDLen is the length of a session ID as wrap writes it: a UUID in
+// its hyphenated form. uuid.Validate also accepts braced, urn:uuid: and
+// unhyphenated forms, which never name a recorded session.
+const fullSessionIDLen = 36
+
 // resolveSessionFilter turns a --session value into the full session ID it
-// names. A value shorter than minSessionPrefix, or a full ID with no events,
-// is returned unchanged and matches exactly, as before. Otherwise the value
-// must be the start of exactly one of the session IDs idsWithPrefix returns.
+// names. A value shorter than minSessionPrefix, or a full 36-character ID with
+// no events, is returned unchanged and matches exactly, as before. Otherwise
+// the value must be the start of exactly one of the session IDs idsWithPrefix returns.
 func resolveSessionFilter(id string, idsWithPrefix func(string) ([]string, error)) (string, error) {
 	if len(id) < minSessionPrefix {
 		return id, nil
@@ -315,7 +320,7 @@ func resolveSessionFilter(id string, idsWithPrefix func(string) ([]string, error
 	case len(ids) > 1:
 		return "", fmt.Errorf("more than one session starts with %s; pass more of the ID:\n  %s", id, strings.Join(ids, "\n  "))
 	}
-	if _, err := uuid.Parse(id); err == nil {
+	if len(id) == fullSessionIDLen && uuid.Validate(id) == nil {
 		return id, nil
 	}
 	return "", fmt.Errorf("no session starts with %s; run 'nocklock log' to list sessions", id)
@@ -340,9 +345,9 @@ func isEnvNameRow(e logging.Event) bool {
 // every name, so only secrets.block removes one) blocks. With a nil
 // blockFence the line gives only the count.
 func writeEnvBlockedLine(out io.Writer, names []string, blockFence *secrets.Fence) {
-	noun := "environment variables"
+	noun, them := "environment variables", "them"
 	if len(names) == 1 {
-		noun = "environment variable"
+		noun, them = "environment variable", "it"
 	}
 	line := fmt.Sprintf("  %s: %d %s kept from the agent", logging.EventSecretBlocked, len(names), noun)
 	if blockFence != nil {
@@ -367,7 +372,7 @@ func writeEnvBlockedLine(out io.Writer, names []string, blockFence *secrets.Fenc
 			}
 		}
 	}
-	fmt.Fprintln(out, line+" (nocklock log --all lists them)")
+	fmt.Fprintf(out, "%s (add --all to list %s)\n", line, them)
 }
 
 // parseDuration parses a Go duration string with additional support for "d" suffix (days).
