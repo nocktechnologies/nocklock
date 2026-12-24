@@ -285,6 +285,14 @@ func generateProfile(sensitivePaths []string, hardened bool, writePaths []string
 		b.WriteString("    (regex #\"^/dev/ptmx$\")\n")
 		b.WriteString("    (regex #\"^/dev/fd/\"))\n")
 	}
+	if len(writePaths) > 0 || hardened {
+		// Every macOS program opens this device for writing at startup, so a
+		// logged deny would count one blocked file in every run. The open
+		// stays denied; only its log entry is dropped. It follows the logged
+		// write denies above, so it is the rule that matches.
+		b.WriteString(";; Startup open of the DTrace helper device: denied, not logged.\n")
+		b.WriteString("(deny file-write* file-write-data (literal \"/dev/dtracehelper\") (with no-log))\n")
+	}
 
 	if proxyPort > 0 {
 		// Seatbelt's remote host filter accepts only "localhost" or "*", so the
