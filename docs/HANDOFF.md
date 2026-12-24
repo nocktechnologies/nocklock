@@ -6,6 +6,8 @@ No internal host names, personal names or absolute home paths: `scripts/check-pu
 
 ## What changed
 
+- 2026-12-24: `log --session` resolves an ID start (8+ characters) through `Logger.SessionIDsWithPrefix` before the listing, `--json` and `--stats`. The text listing collapses `secret_blocked` rows whose whole detail is a variable name into one line, and `--all` restores the per-row listing. `wrap`'s deferred close prints a closing line from `Logger.Stats` once `session_end` lands. The block-list names come from the secret fence's `Filter` with an empty pass list, matched against the config `log` loads now, which can differ from the run's. `log` now writes to `cmd.OutOrStdout()`. Focused tests in `internal/cli/log_test.go`.
+
 - 2026-12-21: The test workflow's vulnerability scan also runs for darwin/arm64 (`GOOS=darwin GOARCH=arm64`), next to the Linux and darwin/amd64 scans. Before this, the darwin scan used the runner's architecture only, so code built only for Apple silicon was not scanned.
 
 - 2026-12-21: Cut v1.1.3 notes on next (contents in `CHANGELOG.md`). `govulncheck ./...` on the v1.1.2 tree with go1.27.4 reports all five listed advisories as reachable; on next with go1.27.5 it reports none. No contract golden or `docs/reference/cli.md` exit code changed since v1.1.2. Still open: promotion to main, tagging, publication, and the v1.1.2 to v1.1.3 run of `linux-release-acceptance.yml`.
