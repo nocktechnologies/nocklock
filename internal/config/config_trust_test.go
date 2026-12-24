@@ -84,10 +84,10 @@ func TestResolveTrustedConfigPath(t *testing.T) {
 		}, "group- or world-writable"},
 		{"writable ancestor refused", func(f *trustFixture) {
 			f.nodes["/home/user/project"] = trustTestInfo{mode: os.ModeDir | 0o777, uid: trustTestUID}
-		}, "group- or world-writable"},
+		}, "group- or world-writable (mode 0777); run 'chmod go-w /home/user/project'"},
 		{"sticky world-writable ancestor still refused", func(f *trustFixture) {
 			f.nodes["/home/user/project"] = trustTestInfo{mode: os.ModeDir | os.ModeSticky | 0o777, uid: trustTestUID}
-		}, "group- or world-writable"},
+		}, "group- or world-writable (mode 0777); move the project out of /home/user/project"},
 		{"other-owner file refused", func(f *trustFixture) {
 			f.nodes[configLeaf] = trustTestInfo{mode: 0o644, uid: 1001}
 		}, "owned by uid 1001"},
@@ -344,6 +344,11 @@ func TestLoadRefusesSymlinkPlantedInWritableDir(t *testing.T) {
 			_, err := Load(path)
 			if err == nil || !strings.Contains(err.Error(), tr.path("tmp")+" is group- or world-writable") {
 				t.Fatalf("expected a refusal naming %s, got: %v", tr.path("tmp"), err)
+			}
+			// A shared sticky directory keeps its mode: the advice moves the
+			// project instead of running chmod on it.
+			if sticky := mode&os.ModeSticky != 0; sticky == strings.Contains(err.Error(), "chmod go-w") {
+				t.Fatalf("sticky=%v: wrong advice in %v", sticky, err)
 			}
 
 			tr.dir("tmp", 0o755)

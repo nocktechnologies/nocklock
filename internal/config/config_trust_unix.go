@@ -198,8 +198,14 @@ func checkedLstat(dir string, uid uint32) (os.FileInfo, error) {
 func checkConfigComponent(component string, info os.FileInfo, uid uint32) error {
 	mode := info.Mode()
 	if perm := mode.Perm(); perm&0o002 != 0 || (perm&0o020 != 0 && !inUserPrivateGroup(info, uid)) {
-		return fmt.Errorf("%s is group- or world-writable (mode %04o); run 'chmod go-w %s', or set %s to accept a known-safe layout",
-			component, mode.Perm(), component, AllowUntrustedConfigEnv)
+		// A shared sticky directory such as /tmp must keep its mode: chmod
+		// advice there would break every other program that uses it.
+		fix := fmt.Sprintf("run 'chmod go-w %s'", component)
+		if mode&os.ModeSticky != 0 {
+			fix = fmt.Sprintf("move the project out of %s", component)
+		}
+		return fmt.Errorf("%s is group- or world-writable (mode %04o); %s, or set %s to accept a known-safe layout",
+			component, mode.Perm(), fix, AllowUntrustedConfigEnv)
 	}
 	if owner, ok := fileOwnerUID(info); ok && owner != 0 && owner != uid {
 		return fmt.Errorf("%s is owned by uid %d, not root or the invoking uid %d; chown it, or set %s to accept a known-safe layout",

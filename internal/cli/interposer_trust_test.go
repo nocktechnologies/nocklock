@@ -89,8 +89,8 @@ func TestInterposerTrustLayoutsAndPermissions(t *testing.T) {
 		{"group writable file", func(f *interposerFixture) { f.add(candidate, 0o664, 1000) }, "", "group/world-writable"},
 		{"world writable file", func(f *interposerFixture) { f.add(candidate, 0o646, 0) }, "", "group/world-writable"},
 		{"foreign file owner", func(f *interposerFixture) { f.add(candidate, 0o644, 1001) }, "", "owned by uid 1001"},
-		{"writable original ancestor", func(f *interposerFixture) { f.add("/safe", os.ModeDir|0o775, 1000) }, "", "group/world-writable"},
-		{"sticky ancestor", func(f *interposerFixture) { f.add("/safe", os.ModeDir|os.ModeSticky|0o777, 0) }, "", "group/world-writable"},
+		{"writable original ancestor", func(f *interposerFixture) { f.add("/safe", os.ModeDir|0o775, 1000) }, "", "group/world-writable (mode 0775); remove group/world write permission"},
+		{"sticky ancestor", func(f *interposerFixture) { f.add("/safe", os.ModeDir|os.ModeSticky|0o777, 0) }, "", "group/world-writable (mode 0777); install the library outside that directory"},
 		{"foreign ancestor owner", func(f *interposerFixture) { f.add("/safe", os.ModeDir|0o755, 1001) }, "", "owned by uid 1001"},
 		{"writable target ancestor", func(f *interposerFixture) {
 			f.add(candidate, os.ModeSymlink|0o777, 1000)
