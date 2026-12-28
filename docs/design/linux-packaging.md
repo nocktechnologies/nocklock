@@ -538,7 +538,8 @@ Doctor is run before each test. On Linux below Landlock ABI 9, v0.9.x returns
 PARTIAL (exit 3); the script accepts only the Unix-socket unavailability with
 its explicit below-9 reason and requires every other boundary to be enforced.
 This is installation acceptance with a recorded limitation, not a claim of
-Unix-socket isolation. The ABI-9 branch still needs real-kernel validation.
+Unix-socket isolation. The ABI 9 rules are tested separately, by the signed
+kernel receipt that tagged releases carry since v0.17.1.
 Doctor's config-based result alone cannot certify the later
 `--net-fence=netns` override. `log --json` decodes the signed session-start
 detail envelope; its egress-level assertion follows authenticity verification.

@@ -76,7 +76,7 @@ Choose a runtime preset with `nocklock init --runtime <name>` (`claude-code`, `c
 | Audit log intact | `nocklock verify --audit` | `AUTHENTIC` (signed and checked against the local managed key or `--ed25519-pub`), or `CONSISTENT` (chain intact; unsigned, or signed with no key available to check it); see `docs/how-it-works/audit-log.md` |
 | What was blocked | `nocklock log --blocked`, `nocklock status` | per-session blocked events |
 
-On Linux `CONFINED` below Landlock ABI 9, `doctor` returns `PARTIAL` (exit 3) because other Unix sockets remain reachable. Default `wrap` warns and runs; set `network.require_unix_socket_isolation = true` to refuse instead. The ABI 9 enforcement branch still needs real-kernel validation.
+On Linux `CONFINED` below Landlock ABI 9, `doctor` returns `PARTIAL` (exit 3) because other Unix sockets remain reachable. Default `wrap` warns and runs; set `network.require_unix_socket_isolation = true` to refuse instead. At ABI 9 or later, the signed kernel receipt published with each tagged release since v0.17.1 tests denial of a pathname socket outside `filesystem.root` and of an abstract socket. It does not cover sockets inside `filesystem.root` (`docs/how-it-works/network-fence.md`).
 
 `wrap` prints and signs the effective egress level each session (`KERNEL`, `CONFINED`, `SEATBELT`, `ADVISORY`, `OFF`, `UNREACHABLE`). Read it: `ADVISORY` means a client that ignores `HTTP_PROXY` can reach any host. Set `network.require_enforced = true` or pass `--require-enforced-egress` to refuse such levels (`docs/how-it-works/network-fence.md`).
 
