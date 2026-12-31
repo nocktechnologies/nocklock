@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -75,6 +76,9 @@ func TestWrapOwnConfigPresetsStartCommands(t *testing.T) {
 		var outBuf, errBuf strings.Builder
 		cmd := exec.CommandContext(ctx, name, args...)
 		cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = dir, env, &outBuf, &errBuf
+		// On a timeout the whole group goes; the program wrap starts dies with wrap (Pdeathsig).
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 		cmd.WaitDelay = 5 * time.Second // a child that keeps the pipes open must not block Run
 		err = cmd.Run()
 		// Fatal, because a denied-read check would take the error for a refusal.
@@ -153,8 +157,10 @@ func TestWrapOwnConfigPresetsStartCommands(t *testing.T) {
 			}
 			for _, path := range denied {
 				for _, read := range [][]string{{"cat", path}, {"env", "-u", "LD_PRELOAD", "cat", path}} {
+					// cat's own words, so that a program which never started does not count as a refusal.
+					refusal := "cat: " + path + ": Permission denied"
 					// stdout only: the banners on stderr may hold the host name.
-					if stdout, stderr, err := run(append(slices.Clone(wrap), read...)...); err == nil || strings.Contains(stdout, content[path]) {
+					if stdout, stderr, err := run(append(slices.Clone(wrap), read...)...); err == nil || !strings.Contains(stderr, refusal) || strings.Contains(stdout, content[path]) {
 						t.Errorf("%v: want the read denied, got %v\n%s%s", read, err, stdout, stderr)
 					}
 				}
