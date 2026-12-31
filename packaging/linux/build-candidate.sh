@@ -34,7 +34,7 @@ pkg="$stage/$root"
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
   -ldflags "-X github.com/nocktechnologies/nocklock/internal/version.Version=$version" \
   -o "$pkg/nocklock" ./cmd/nocklock
-/usr/bin/gcc -shared -fPIC -Wall -Wextra -Werror -O2 \
+/usr/bin/gcc -shared -fPIC -Wall -Wextra -Werror -O2 -DNOCKLOCK_VERSION="\"$version\"" \
   -o "$pkg/libfence_fs.so" internal/fence/fs/interposer/libfence_fs.c -ldl -lpthread
 if [[ -z "$tag" ]]; then
   install -m 0755 scripts/install-egress-helper.sh "$pkg/install-egress-helper.sh"
@@ -45,11 +45,11 @@ else
 fi
 install -m 0644 LICENSE "$pkg/"
 "$pkg/nocklock" version
-python3 - "$pkg" "$out" "$commit" "$(git show -s --format=%ct HEAD)" "$tag" <<'PY'
+python3 - "$pkg" "$out" "$commit" "$(git show -s --format=%ct HEAD)" "$tag" "$version" <<'PY'
 import hashlib, json, os, pathlib, re, subprocess, sys, tarfile
 pkg, out = map(pathlib.Path, sys.argv[1:3])
 commit, epoch = sys.argv[3], int(sys.argv[4])
-tag = sys.argv[5]
+tag, version = sys.argv[5:7]
 def output(*args):
     return subprocess.check_output(args, text=True).strip()
 elf = {}
@@ -62,6 +62,11 @@ for name in ("nocklock", "libfence_fs.so"):
     if any(tuple(map(int, value.split('.'))) > (2, 39) for value in versions):
         raise SystemExit('GLIBC symbol requirement exceeds Ubuntu 24.04 baseline')
     elf[name] = {'glibc_versions': versions, 'dynamic': output('/usr/bin/readelf', '-d', path)}
+# wrap refuses a library from another version: both files carry the same one.
+if output(str(pkg / 'nocklock'), 'version') != 'NockLock v' + version:
+    raise SystemExit('nocklock does not report the candidate version')
+if b'NOCKLOCK_FENCE_FS_VERSION=' + version.encode() + b'\0' not in (pkg / 'libfence_fs.so').read_bytes():
+    raise SystemExit('libfence_fs.so does not carry the nocklock version')
 info = dict(schema=1, kind='ci-candidate-not-release', commit=commit,
             version='0.0.0-candidate.' + commit, os='linux', arch='amd64',
             distribution='ubuntu-24.04', libc_baseline='glibc-2.39',

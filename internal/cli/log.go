@@ -150,6 +150,10 @@ var logCmd = &cobra.Command{
 		if blockedOnly {
 			b := true
 			opts.Blocked = &b
+			// The incomplete-reports row is not blocked, but it says blocked
+			// rows may be missing, so it belongs with them.
+			incomplete := logging.ReportsIncompleteDetail
+			opts.AlsoDetail = &incomplete
 		}
 		if sinceStr != "" {
 			dur, err := parseDuration(sinceStr)

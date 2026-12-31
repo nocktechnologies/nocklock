@@ -19,7 +19,7 @@ import (
 
 const (
 	holdReportArg = "nocklock-test-hold-report"
-	reportsCutRow = "incomplete: the run ended before every report of a blocked file was read"
+	reportsCutRow = logging.ReportsIncompleteDetail
 )
 
 // Run as the wrapped child with holdReportArg, the test binary connects to the
@@ -132,6 +132,9 @@ func TestWrapOwnConfigPresetRecordsReportsCut(t *testing.T) {
 			}
 			if got := strings.Contains(run("log"), "file_passed: "+reportsCutRow+"\n"); got != tc.cut {
 				t.Errorf("log lists the cut row = %v, want %v", got, tc.cut)
+			}
+			if got := strings.Contains(run("log", "--blocked"), "file_passed: "+reportsCutRow+"\n"); got != tc.cut {
+				t.Errorf("log --blocked lists the cut row = %v, want %v", got, tc.cut)
 			}
 			run("verify", "--audit")
 		})

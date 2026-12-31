@@ -450,9 +450,18 @@ func sandboxExecErr(caps doctorCapabilities) error {
 	return caps.sandboxExec()
 }
 
+// filesystemInterposerAvailable finds the library wrap would load and judges
+// its version the way wrap does; another version is a
+// *fenceLibraryVersionError.
 func filesystemInterposerAvailable() error {
-	_, err := findLibFenceFS()
-	return err
+	libPath, err := findLibFenceFS()
+	if err != nil {
+		return err
+	}
+	if verr := checkFenceLibraryVersion(libPath); verr != nil {
+		return verr
+	}
+	return nil
 }
 
 func filesystemBackendErr(caps doctorCapabilities) error {
@@ -492,31 +501,50 @@ func filesystemDoctorCheck(cfg *config.Config, caps doctorCapabilities) doctorCh
 		}
 		return doctorOKCheck("Fences", "filesystem", "enforceable", "Filesystem fence enforceable with macOS Seatbelt root-write confinement and sensitive-path denies; home data-read confinement is off.")
 	case "linux":
-		if err := filesystemBackendErr(caps); err != nil {
+		err := filesystemBackendErr(caps)
+		var versionErr *fenceLibraryVersionError
+		if errors.As(err, &versionErr) {
+			if versionErr.refuse {
+				return doctorCriticalCheck("Fences", "filesystem", "configured-but-backend-missing",
+					"Filesystem fence is not protected: "+versionErr.problem+".",
+					"install the libfence_fs.so that came with this nocklock at the path named; wrap will otherwise refuse to start")
+			}
+			// A development build: name it, but do not turn red for it.
+			check := linuxFilesystemDoctorCheck(cfg, caps)
+			check.Message += " Note: " + versionErr.problem + "."
+			return check
+		}
+		if err != nil {
 			return doctorCriticalCheck("Fences", "filesystem", "configured-but-backend-missing",
 				fmt.Sprintf("Filesystem fence configured, but userspace backend is unavailable: %v", err),
 				"install the filesystem fence library with safe ownership and no group/world-writable file or ancestors (for example, run chmod g-w on a group-writable /usr/local/lib); wrap will otherwise refuse to start")
 		}
-		if linuxEnforcementMode(cfg.Filesystem.LinuxEnforcement) != linuxEnforcementOff {
-			abi, err := caps.landlockABI()
-			if err != nil {
-				return doctorCriticalCheck("Fences", "filesystem", "configured-but-backend-missing",
-					fmt.Sprintf("Filesystem fence configured, but Landlock detection failed: %v", err),
-					"run on a Landlock-capable Linux kernel or set filesystem.linux_enforcement only if intentionally accepted")
-			}
-			if abi == 0 {
-				return doctorCriticalCheck("Fences", "filesystem", "configured-but-backend-missing",
-					"Filesystem fence configured, but Linux Landlock is unavailable on this kernel.",
-					"run on a Landlock-capable Linux kernel or set filesystem.linux_enforcement only if intentionally accepted")
-			}
-			return doctorOKCheck("Fences", "filesystem", "enforceable", fmt.Sprintf("Filesystem fence enforceable with Linux Landlock ABI v%d.", abi))
-		}
-		return doctorOKCheck("Fences", "filesystem", "enforceable", "Filesystem fence userspace backend is available; Landlock enforcement is off by config.")
+		return linuxFilesystemDoctorCheck(cfg, caps)
 	default:
 		return doctorCriticalCheck("Fences", "filesystem", "backend-unavailable-on-this-platform",
 			fmt.Sprintf("Filesystem fence configured, but %s has no supported backend.", caps.goos),
 			"run NockLock on macOS or Linux for filesystem enforcement")
 	}
+}
+
+// linuxFilesystemDoctorCheck is the Linux filesystem verdict once the
+// userspace backend is present.
+func linuxFilesystemDoctorCheck(cfg *config.Config, caps doctorCapabilities) doctorCheck {
+	if linuxEnforcementMode(cfg.Filesystem.LinuxEnforcement) == linuxEnforcementOff {
+		return doctorOKCheck("Fences", "filesystem", "enforceable", "Filesystem fence userspace backend is available; Landlock enforcement is off by config.")
+	}
+	abi, err := caps.landlockABI()
+	if err != nil {
+		return doctorCriticalCheck("Fences", "filesystem", "configured-but-backend-missing",
+			fmt.Sprintf("Filesystem fence configured, but Landlock detection failed: %v", err),
+			"run on a Landlock-capable Linux kernel or set filesystem.linux_enforcement only if intentionally accepted")
+	}
+	if abi == 0 {
+		return doctorCriticalCheck("Fences", "filesystem", "configured-but-backend-missing",
+			"Filesystem fence configured, but Linux Landlock is unavailable on this kernel.",
+			"run on a Landlock-capable Linux kernel or set filesystem.linux_enforcement only if intentionally accepted")
+	}
+	return doctorOKCheck("Fences", "filesystem", "enforceable", fmt.Sprintf("Filesystem fence enforceable with Linux Landlock ABI v%d.", abi))
 }
 
 func syscallDoctorCheck(cfg *config.Config, caps doctorCapabilities) doctorCheck {

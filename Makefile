@@ -8,7 +8,7 @@ build:
 
 build-fence-fs:
 	@if [ "$$(uname -s)" = "Linux" ]; then \
-		$(MAKE) -C internal/fence/fs/interposer build; \
+		$(MAKE) -C internal/fence/fs/interposer build VERSION=$(VERSION); \
 	else \
 		echo "Skipping fence library build (Linux only, current OS: $$(uname -s))"; \
 	fi

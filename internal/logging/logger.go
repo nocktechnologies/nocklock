@@ -108,11 +108,19 @@ func decodeEventDetail(eventType EventType, stored string) (detail, egressLevel 
 	return envelope.Detail, envelope.EgressLevel
 }
 
+// ReportsIncompleteDetail is the detail of the file_passed row wrap writes
+// when the run ended before every report of a blocked file was read. The row
+// is not blocked; `nocklock log --blocked` shows it beside the blocked rows.
+const ReportsIncompleteDetail = "incomplete: the run ended before every report of a blocked file was read"
+
 // QueryOptions filters event queries. All fields are optional.
 type QueryOptions struct {
-	EventType  *EventType
-	Category   *string
-	Blocked    *bool
+	EventType *EventType
+	Category  *string
+	Blocked   *bool
+	// AlsoDetail widens a Blocked=true filter: file_passed rows whose detail
+	// is exactly this text match too. Without Blocked=true it has no effect.
+	AlsoDetail *string
 	SessionID  *string
 	Since      *time.Time
 	Until      *time.Time
@@ -1163,8 +1171,14 @@ func (l *Logger) Query(opts QueryOptions) ([]Event, error) {
 		if *opts.Blocked {
 			blocked = 1
 		}
-		query += " AND blocked = ?"
-		args = append(args, blocked)
+		if *opts.Blocked && opts.AlsoDetail != nil {
+			// event_type keeps both sides of the OR on an index.
+			query += " AND (blocked = ? OR (event_type = ? AND detail = ?))"
+			args = append(args, blocked, string(EventFilePassed), *opts.AlsoDetail)
+		} else {
+			query += " AND blocked = ?"
+			args = append(args, blocked)
+		}
 	}
 	if opts.SessionID != nil {
 		query += " AND session_id = ?"

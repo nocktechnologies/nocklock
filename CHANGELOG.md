@@ -4,6 +4,15 @@ All notable changes to NockLock will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+
+- Linux: `wrap` no longer runs an old filesystem fence without saying so. The fence library `libfence_fs.so` now carries its version, and `wrap` compares it with its own before the program starts. A release of nocklock refuses a library from another version, or one without a version (every library up to 1.2.1), with exit 1, as for a missing library, and one sentence that names both versions, the library path and the fix: replace the library with the `libfence_fs.so` that came with this nocklock. Before, `wrap` took the first trusted library it found, so after an upgrade that brought no library (for example a Homebrew update of nocklock), an older library in `/usr/local/lib/nocklock` kept running. A run that started before can now stop: if you see this message, install the library from the same release archive as the nocklock binary in the path it names. `wrap` judges the library it would load and does not go on to the next location. `doctor` reports the filesystem fence as not protected with the same sentence. A development build (a version that is not exactly `x.y.z`) prints the sentence as a warning, records it in the signed log and goes on; `doctor` names it without turning red. macOS does not change.
+- Linux: the socket the fence library opens to report a blocked file is now close-on-exec, so a program the agent starts while a report is being sent does not inherit it.
+
+### Changed
+
+- `nocklock log --blocked` also lists the `file_passed` row that starts with `incomplete:`, which `wrap` writes when the run ended before every report of a blocked file was read, in the text and with `--json`, filtered by `--session` and `--since` like the blocked rows. The row stays not blocked and is not counted as blocked.
+
 ## [1.2.1] - 2026-12-31
 
 NockLock 1.2.1 repairs Linux. With the `codex`, `gemini-cli` and `aider` presets no command started. With `opencode`, `goose` and the plain config Git stopped at `/etc/gitconfig`, and with `claude-code` it could not create or add files in its own folder. All six presets and a new plain config now start their program, and `git init`, `git add` and `git commit` work in the project.

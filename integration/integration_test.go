@@ -54,7 +54,8 @@ func TestMain(m *testing.M) {
 	// On Linux, build the filesystem fence interposer and place it next to
 	// the binary so that findLibFenceFS() can locate it.
 	if runtime.GOOS == "linux" {
-		interposerCmd := exec.Command("make", "build-fence-fs")
+		// VERSION=dev matches the plain go build above, so wrap sees a matched pair.
+		interposerCmd := exec.Command("make", "build-fence-fs", "VERSION=dev")
 		interposerCmd.Dir = projectRoot()
 		if out, err := interposerCmd.CombinedOutput(); err != nil {
 			fmt.Fprintf(os.Stderr, "Failed to build filesystem interposer: %v\n%s\n", err, out)
