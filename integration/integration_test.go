@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -316,20 +317,51 @@ import (
 	"os"
 )
 
+// With one argument it writes the file at <path>. Otherwise the arguments are
+// <mode> <path> pairs, run in order until one fails: "create" makes a new
+// file, "open-write" opens an existing file for writing, "remove" deletes it.
 func main() {
-	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: preload-clear-write <path>")
+	if n := len(os.Args); n < 2 || (n > 2 && n%2 == 0) {
+		fmt.Fprintln(os.Stderr, "usage: preload-clear-write <path> | preload-clear-write <mode> <path> [<mode> <path>...]")
 		os.Exit(2)
 	}
 	if err := os.Unsetenv("LD_PRELOAD"); err != nil {
 		fmt.Fprintf(os.Stderr, "unset LD_PRELOAD: %v\n", err)
 		os.Exit(3)
 	}
-	if err := os.WriteFile(os.Args[1], []byte("escaped\n"), 0o644); err != nil {
-		fmt.Fprintf(os.Stderr, "write failed: %v\n", err)
-		os.Exit(10)
+	if len(os.Args) == 2 {
+		if err := os.WriteFile(os.Args[1], []byte("escaped\n"), 0o644); err != nil {
+			fmt.Fprintf(os.Stderr, "write failed: %v\n", err)
+			os.Exit(10)
+		}
+		fmt.Println("write succeeded")
+		return
 	}
-	fmt.Println("write succeeded")
+	for i := 1; i < len(os.Args); i += 2 {
+		mode, path := os.Args[i], os.Args[i+1]
+		var err error
+		switch mode {
+		case "create", "open-write":
+			flags := os.O_WRONLY
+			if mode == "create" {
+				flags |= os.O_CREATE | os.O_EXCL
+			}
+			var f *os.File
+			if f, err = os.OpenFile(path, flags, 0o644); err == nil {
+				err = f.Close()
+			}
+		case "remove":
+			err = os.Remove(path)
+		default:
+			fmt.Fprintf(os.Stderr, "unknown mode %q\n", mode)
+			os.Exit(2)
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "%s failed: %v\n", mode, err)
+			os.Exit(10)
+		}
+		fmt.Printf("%s %s succeeded\n", mode, path)
+	}
 }
 `
 	if err := os.WriteFile(sourcePath, []byte(source), 0o644); err != nil {
@@ -1131,15 +1163,11 @@ endpoint = "https://cc.nocktechnologies.io/api/fence/events/"
 	}
 }
 
-func TestLandlockBlocksAuditDirWriteAfterChildClearsLDPreload(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("Landlock filesystem fence is Linux-only")
-	}
-	if preloadClearWriteProbeBin == "" {
-		t.Fatal("LD_PRELOAD clear/write probe helper was not built")
-	}
-
-	config := `[project]
+// landlockAuditConfig is a required-Landlock project whose fence root is the
+// project itself, so the child may write anywhere in its project. A fresh
+// project keeps its event log in the audit state directory outside that root:
+// ResolveDBPath keeps only the file name of the relative logging.db.
+const landlockAuditConfig = `[project]
 name = "integration-test-landlock-audit"
 root = "."
 
@@ -1168,38 +1196,177 @@ api_key = ""
 endpoint = "https://cc.nocktechnologies.io/api/fence/events/"
 `
 
-	dir := setupTestDirWithConfig(t, config)
-	helper := filepath.Join(dir, "preload-clear-write")
+// setupLandlockAuditProject writes landlockAuditConfig into a new project,
+// copies the static LD_PRELOAD-clearing helper into it and runs one wrap so the
+// event log exists. It returns the project directory, the helper path and the
+// event log's path in the state folder.
+func setupLandlockAuditProject(t *testing.T) (dir, helper, logPath string) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("Landlock filesystem fence is Linux-only")
+	}
+	if preloadClearWriteProbeBin == "" {
+		t.Fatal("LD_PRELOAD clear/write probe helper was not built")
+	}
+	dir = setupTestDirWithConfig(t, landlockAuditConfig)
+	helper = filepath.Join(dir, "preload-clear-write")
 	if err := copyFile(preloadClearWriteProbeBin, helper); err != nil {
 		t.Fatalf("copy static helper into fenced root: %v", err)
 	}
+	firstRun := filepath.Join(dir, "first-run.txt")
+	_, stderr, exitCode := runNocklock(t, dir, nil, "wrap", "--", helper, "create", firstRun)
+	skipWithoutLandlock(t, stderr)
+	if exitCode != 0 {
+		t.Fatalf("control: the first wrap exited %d, stderr: %s", exitCode, stderr)
+	}
+	if _, err := os.Stat(firstRun); err != nil {
+		t.Fatalf("control: the first wrap's program did not write in its project: %v", err)
+	}
+	return dir, helper, stateAuditDBPath(t, dir)
+}
 
-	for _, target := range []string{
-		filepath.Join(dir, ".nock", "landlock-bypass.txt"),
-		filepath.Join(dir, ".nock", "events.db"),
+func skipWithoutLandlock(t *testing.T, stderr string) {
+	t.Helper()
+	if strings.Contains(stderr, "requires Linux Landlock") || strings.Contains(stderr, "Landlock unavailable") {
+		t.Skipf("kernel does not expose Landlock in this environment: %s", stderr)
+	}
+}
+
+// stateAuditDBPath resolves the project's event log the way wrap does and
+// requires it to exist inside the suite's XDG_STATE_HOME.
+func stateAuditDBPath(t *testing.T, dir string) string {
+	t.Helper()
+	logPath := auditDBPath(t, dir)
+	stateHome, err := filepath.EvalSymlinks(os.Getenv("XDG_STATE_HOME"))
+	if err != nil {
+		t.Fatalf("resolve XDG_STATE_HOME: %v", err)
+	}
+	if !strings.HasPrefix(logPath, stateHome+string(filepath.Separator)) {
+		t.Fatalf("event log %s is not in the state folder %s", logPath, stateHome)
+	}
+	if _, err := os.Stat(logPath); err != nil {
+		t.Fatalf("event log missing after a wrap: %v", err)
+	}
+	return logPath
+}
+
+// auditRows returns every event row of the log at path as "id:entry_hash".
+func auditRows(t *testing.T, path string) []string {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("open event log: %v", err)
+	}
+	defer db.Close()
+	rows, err := db.Query("SELECT id, entry_hash FROM events ORDER BY id")
+	if err != nil {
+		t.Fatalf("query event log: %v", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id int64
+		var hash string
+		if err := rows.Scan(&id, &hash); err != nil {
+			t.Fatalf("scan event row: %v", err)
+		}
+		out = append(out, fmt.Sprintf("%d:%s", id, hash))
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("read event rows: %v", err)
+	}
+	return out
+}
+
+func dirNames(t *testing.T, dir string) map[string]bool {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read %s: %v", dir, err)
+	}
+	names := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		names[e.Name()] = true
+	}
+	return names
+}
+
+// TestLandlockBlocksAuditDirWriteAfterChildClearsLDPreload proves that a child
+// that clears LD_PRELOAD still cannot open, add beside or remove the project's
+// real event log in the state folder, while it can write in its own project.
+func TestLandlockBlocksAuditDirWriteAfterChildClearsLDPreload(t *testing.T) {
+	dir, helper, logPath := setupLandlockAuditProject(t)
+	stateDir := filepath.Dir(logPath)
+
+	for _, try := range []struct {
+		name, mode, target string
+	}{
+		{"open-log-for-writing", "open-write", logPath},
+		{"create-beside-log", "create", filepath.Join(stateDir, "landlock-bypass.txt")},
+		{"remove-log", "remove", logPath},
 	} {
-		target := target
-		t.Run(filepath.Base(target), func(t *testing.T) {
-			if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
-				t.Fatalf("remove existing target: %v", err)
+		t.Run(try.name, func(t *testing.T) {
+			rowsBefore := auditRows(t, logPath)
+			if len(rowsBefore) == 0 {
+				t.Fatal("event log has no rows before the try")
 			}
+			namesBefore := dirNames(t, stateDir)
+			control := filepath.Join(dir, "control-"+try.name+".txt")
 
-			stdout, stderr, exitCode := runNocklock(t, dir, nil, "wrap", "--", helper, target)
+			stdout, stderr, exitCode := runNocklock(t, dir, nil, "wrap", "--", helper, "create", control, try.mode, try.target)
+			skipWithoutLandlock(t, stderr)
+			if _, err := os.Stat(control); err != nil {
+				t.Fatalf("control: the child could not write in its own project (exit=%d stderr=%q): %v", exitCode, stderr, err)
+			}
 			if exitCode == 0 {
-				t.Fatalf("expected Landlock to deny audit write after LD_PRELOAD clear, got success stdout=%q stderr=%q", stdout, stderr)
+				t.Fatalf("expected Landlock to deny %s %s after LD_PRELOAD clear, got success stdout=%q stderr=%q", try.mode, try.target, stdout, stderr)
 			}
-			if strings.Contains(stderr, "requires Linux Landlock") || strings.Contains(stderr, "Landlock unavailable") {
-				t.Skipf("kernel does not expose Landlock in this environment: %s", stderr)
-			}
-			if _, err := os.Stat(target); err == nil {
-				t.Fatalf("audit target was created despite Landlock denial: %s", target)
-			} else if !os.IsNotExist(err) {
-				t.Fatalf("unexpected stat error for audit target: %v", err)
-			}
-			if !strings.Contains(stderr, "permission denied") && !strings.Contains(strings.ToLower(stderr), "operation not permitted") {
+			if !strings.Contains(stderr, "permission denied") {
 				t.Fatalf("expected kernel denial in stderr, got exit=%d stdout=%q stderr=%q", exitCode, stdout, stderr)
 			}
+			if _, err := os.Stat(logPath); err != nil {
+				t.Fatalf("event log gone after the try: %v", err)
+			}
+			rowsAfter := auditRows(t, logPath)
+			if len(rowsAfter) < len(rowsBefore) || !slices.Equal(rowsAfter[:len(rowsBefore)], rowsBefore) {
+				t.Fatalf("event log lost rows it had before the try: before %v, after %v", rowsBefore, rowsAfter)
+			}
+			for name := range dirNames(t, stateDir) {
+				if !namesBefore[name] {
+					t.Fatalf("new file %s appeared beside the event log", filepath.Join(stateDir, name))
+				}
+			}
 		})
+	}
+}
+
+// TestLandlockSecondAuditLogStopsNextWrap proves that a child may create
+// .nock/events.db in its project, and that the next wrap then refuses to start
+// because two event logs exist, naming both.
+func TestLandlockSecondAuditLogStopsNextWrap(t *testing.T) {
+	dir, helper, logPath := setupLandlockAuditProject(t)
+
+	secondLog := filepath.Join(dir, ".nock", "events.db")
+	if _, stderr, exitCode := runNocklock(t, dir, nil, "wrap", "--", helper, "create", secondLog); exitCode != 0 {
+		t.Fatalf("the child could not create %s in its project: exit %d, stderr: %s", secondLog, exitCode, stderr)
+	}
+	secondLog, err := filepath.EvalSymlinks(secondLog)
+	if err != nil {
+		t.Fatalf("second log missing after the child created it: %v", err)
+	}
+
+	started := filepath.Join(dir, "started.txt")
+	stdout, stderr, exitCode := runNocklock(t, dir, nil, "wrap", "--", helper, "create", started)
+	if exitCode != 1 {
+		t.Fatalf("expected exit 1 with two event logs, got %d stdout=%q stderr=%q", exitCode, stdout, stderr)
+	}
+	for _, path := range []string{logPath, secondLog} {
+		if !strings.Contains(stderr, path) {
+			t.Fatalf("refusal does not name %s: %s", path, stderr)
+		}
+	}
+	if _, err := os.Stat(started); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the program started despite two event logs: stat %s: %v", started, err)
 	}
 }
 
