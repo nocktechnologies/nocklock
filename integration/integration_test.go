@@ -55,17 +55,13 @@ func TestMain(m *testing.M) {
 	// the binary so that findLibFenceFS() can locate it.
 	if runtime.GOOS == "linux" {
 		// VERSION=dev matches the plain go build above, so wrap sees a matched pair.
-		interposerCmd := exec.Command("make", "build-fence-fs", "VERSION=dev")
+		// TARGET builds into tmp, so the library make build-all left in the
+		// checkout is not replaced by a dev one.
+		soDst := filepath.Join(tmp, "libfence_fs.so")
+		interposerCmd := exec.Command("make", "-C", filepath.Join("internal", "fence", "fs", "interposer"), "build", "VERSION=dev", "TARGET="+soDst)
 		interposerCmd.Dir = projectRoot()
 		if out, err := interposerCmd.CombinedOutput(); err != nil {
 			fmt.Fprintf(os.Stderr, "Failed to build filesystem interposer: %v\n%s\n", err, out)
-			os.RemoveAll(tmp)
-			os.Exit(1)
-		}
-		soSrc := filepath.Join(projectRoot(), "internal", "fence", "fs", "interposer", "libfence_fs.so")
-		soDst := filepath.Join(tmp, "libfence_fs.so")
-		if err := copyFile(soSrc, soDst); err != nil {
-			fmt.Fprintf(os.Stderr, "Failed to copy libfence_fs.so: %v\n", err)
 			os.RemoveAll(tmp)
 			os.Exit(1)
 		}

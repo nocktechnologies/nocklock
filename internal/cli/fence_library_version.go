@@ -72,14 +72,14 @@ func (e *fenceLibraryVersionError) Error() string { return e.problem }
 
 // checkFenceLibraryVersion compares the version of the filesystem fence
 // library at libPath with this nocklock's version. It returns nil when they
-// match.
+// match; an empty version never matches, not even an empty one.
 func checkFenceLibraryVersion(libPath string) *fenceLibraryVersionError {
 	return compareFenceLibraryVersion(libPath, version.Version)
 }
 
 func compareFenceLibraryVersion(libPath, nocklockVersion string) *fenceLibraryVersionError {
 	libVersion, err := readFenceLibraryVersion(libPath)
-	if err == nil && libVersion == nocklockVersion {
+	if err == nil && libVersion != "" && libVersion == nocklockVersion {
 		return nil
 	}
 	var found string
