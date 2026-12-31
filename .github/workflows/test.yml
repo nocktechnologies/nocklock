@@ -169,7 +169,14 @@ jobs:
             echo "a Landlock test was skipped" >&2
             exit 1
           fi
-          test "$(grep -cE '^--- PASS: TestLandlock' "$RUNNER_TEMP/integration.log")" -ge 3
+          for name in TestLandlockBlocksWriteAfterChildClearsLDPreload \
+              TestLandlockBlocksAuditDirWriteAfterChildClearsLDPreload \
+              TestLandlockSecondAuditLogStopsNextWrap; do
+            grep -q "^--- PASS: $name " "$RUNNER_TEMP/integration.log" || {
+              echo "$name did not run and pass" >&2
+              exit 1
+            }
+          done
 
       - name: fresh Linux init and wrapped shell
         if: steps.changes.outputs.code == 'true'
