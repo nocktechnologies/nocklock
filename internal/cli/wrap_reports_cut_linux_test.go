@@ -44,8 +44,9 @@ func init() {
 }
 
 // A run whose reports were cut off says so in the signed log, before its
-// session_end, and the log still verifies. A complete run has no such row.
-func TestWrapRecordsReportsCut(t *testing.T) {
+// session_end, and the log still verifies. A complete run has no such row. (The name matches
+// the CI job that has a built binary.)
+func TestWrapOwnConfigPresetRecordsReportsCut(t *testing.T) {
 	bin := nocklockBinary(t)
 	requireInterposerBeside(t, bin)
 	exe, err := os.Executable()
