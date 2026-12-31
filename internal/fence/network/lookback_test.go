@@ -461,29 +461,48 @@ func TestLookbackCommittedTripSurvivesPrune(t *testing.T) {
 	}
 }
 
+// The proxy reads the wall clock, so there is no clock to inject. Instead no
+// step is timed against a tight deadline: the window is long, the trigger is
+// placed relative to the proxy_start row the proxy wrote, and the expiry is
+// awaited as a condition with a deadline.
 func TestLookbackPrunedTripExpiresWithinWindow(t *testing.T) {
-	e := newLBEnv(t, denyRule("r", "1s"))
+	const window = 6 * time.Second
+	const triggerAge = 2 * time.Second // trigger is this much older than proxy_start
+	e := newLBEnv(t, denyRule("r", "6s"))
 	target := holdTarget(t)
+	starts := e.rows(t, logging.EventProxyStart)
+	if len(starts) != 1 {
+		t.Fatalf("proxy_start rows = %d, want 1", len(starts))
+	}
+	base := starts[0].Timestamp
 	e.p.LookbackTrip(func() error {
 		return e.l.LogImmediate(logging.Event{
-			Timestamp: time.Now().Add(-50 * time.Millisecond), EventType: logging.EventFileBlocked,
+			Timestamp: base.Add(-triggerAge), EventType: logging.EventFileBlocked,
 			Category: "filesystem", Detail: "op=open path=/etc/shadow reason=denied",
 			Blocked: true, SessionID: lbSession,
 		})
 	})
-	if pruned, err := e.l.Prune(25 * time.Millisecond); err != nil || pruned != 1 {
+	// The cutoff lands 1s before proxy_start, so it removes the trigger and
+	// keeps proxy_start however long setup took (up to 1s either way).
+	if pruned, err := e.l.Prune(time.Since(base) + time.Second); err != nil || pruned != 1 {
 		t.Fatalf("Prune = %d, %v, want one trigger removed", pruned, err)
 	}
 	conn, status := connectStatus(t, e.addr, target)
 	conn.Close()
 	if status != http.StatusForbidden {
-		t.Fatalf("CONNECT immediately after prune = %d, want 403", status)
+		t.Fatalf("CONNECT immediately after prune = %d, want 403 (%v after proxy_start, window %v)",
+			status, time.Since(base), window)
 	}
-	time.Sleep(1050 * time.Millisecond)
-	conn, status = connectStatus(t, e.addr, target)
-	conn.Close()
-	if status != http.StatusOK {
-		t.Fatalf("CONNECT after within expires = %d, want 200", status)
+	// Wait on the real condition, with a deadline well past the window.
+	waitFor(t, window+10*time.Second, "pruned trip to expire", func() bool {
+		conn, status := connectStatus(t, e.addr, target)
+		conn.Close()
+		return status == http.StatusOK
+	})
+	// It must not expire early: the trigger is at least window-triggerAge
+	// short of expiring when proxy_start is written.
+	if got := time.Since(base); got < window-triggerAge {
+		t.Fatalf("CONNECT allowed %v after proxy_start, before the %v window ended", got, window-triggerAge)
 	}
 }
 
