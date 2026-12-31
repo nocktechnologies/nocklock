@@ -82,14 +82,13 @@ func TestWrapOwnConfigPresetRecordsReportsCut(t *testing.T) {
 				cmd := exec.Command(bin, args...)
 				cmd.Dir = repo
 				out, err := cmd.CombinedOutput()
-				// Read before a failed run ends the test, so the cleanup ends the helper on every way out.
-				if m := holderPID.FindSubmatch(out); m != nil {
-					pid, _ := strconv.Atoi(string(m[1]))
-					t.Cleanup(func() {
+				// Ended here, also when the run failed: later the number could belong to another process.
+				if m := holderPID.FindSubmatch(out); m != nil && args[0] == "wrap" {
+					if pid, _ := strconv.Atoi(string(m[1])); pid > 0 {
 						if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
 							t.Errorf("end the process that held the connection: %v", err)
 						}
-					})
+					}
 				}
 				if err != nil {
 					t.Fatalf("nocklock %v: %v\n%s", args, err, out)
