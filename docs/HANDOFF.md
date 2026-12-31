@@ -6,7 +6,7 @@ No internal host names, personal names or absolute home paths: `scripts/check-pu
 
 ## What changed
 
-- 2026-12-31: `DefaultTOML` (what plain `init` writes) grants `/etc/gitconfig` and `/etc/ssl/openssl.cnf`; `DefaultConfig`, the run-time default of a config without `filesystem.allow`, does not, because `docs/reference/cli.md` puts config-key defaults under the compatibility promise. `TestDefaultTOMLMatchesDefaultConfig` allows exactly these two extra entries, and `TestWrapOwnConfigPresetGenericInitRunsGitAndNode` proves both sides through `wrap`. The interposer answers EACCES, not ENOENT, for an ungranted path, so `git` stops even when `/etc/gitconfig` does not exist.
+- 2026-12-31: `DefaultTOML` (what plain `init` writes) grants `/etc/gitconfig` and `/etc/ssl/openssl.cnf`; `DefaultConfig`, the run-time default of a config without `filesystem.allow`, does not, because `docs/reference/cli.md` puts config-key defaults under the compatibility promise. `TestDefaultTOMLMatchesDefaultConfig` allows exactly these two extra entries, and `TestWrapOwnConfigPresetGenericInitRunsGitAndNode` proves both sides through `wrap`. The interposer answers EACCES, not ENOENT, for an ungranted path, so `git` stops even when `/etc/gitconfig` does not exist. Not tested: on RHEL and Fedora, `node` reads another OpenSSL config, `/etc/pki/tls/openssl.cnf`, which is not granted.
 
 - 2026-12-28: `docs/setup.md` and `docs/design/linux-packaging.md` now describe the signed Landlock ABI 9 kernel receipt instead of calling the rules unvalidated. The other pages already said so.
 

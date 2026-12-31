@@ -3,12 +3,14 @@
 package cli
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestWrapOwnConfigPresetGenericInitRunsGitAndNode runs git status and node
@@ -51,14 +53,27 @@ func TestWrapOwnConfigPresetGenericInitRunsGitAndNode(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_STATE_HOME", state)
 	t.Setenv("LC_ALL", "C")
-	// A git hook exports GIT_DIR and the like; the fixture must not follow them.
-	env := slices.DeleteFunc(os.Environ(), func(entry string) bool { return strings.HasPrefix(entry, "GIT_") })
+	// A git hook exports GIT_DIR and the like, and XDG_CONFIG_HOME names the
+	// caller's own git config and signing key; the fixture must not follow them.
+	env := slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		return strings.HasPrefix(entry, "GIT_") ||
+			strings.HasPrefix(entry, "XDG_") && !strings.HasPrefix(entry, "XDG_STATE_HOME=")
+	})
 
 	run := func(dir, name string, args ...string) (stdout, stderr string, err error) {
+		t.Helper()
+		const limit = 60 * time.Second
+		ctx, cancel := context.WithTimeout(context.Background(), limit)
+		defer cancel()
 		var outBuf, errBuf strings.Builder
-		cmd := exec.Command(name, args...)
+		cmd := exec.CommandContext(ctx, name, args...)
 		cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = dir, env, &outBuf, &errBuf
+		cmd.WaitDelay = 5 * time.Second // a child that keeps the pipes open must not block Run
 		err = cmd.Run()
+		// Fatal, because a denied-read check would take the error for a refusal.
+		if ctx.Err() != nil {
+			t.Fatalf("%s %v did not finish within %s\n%s%s", name, args, limit, outBuf.String(), errBuf.String())
+		}
 		return outBuf.String(), errBuf.String(), err
 	}
 	for _, dir := range []string{repo, bare} {
