@@ -72,6 +72,16 @@ typedef struct {
     int  deny_all;  /* 1 = block everything (config error, fail closed) */
 } fence_config_t;
 
+/* nocklock reads this text from the file, without loading the library, and
+ * refuses a library from another version (internal/cli/fence_library_version.go).
+ * The build passes the version as a quoted string; without one it is empty. */
+#ifndef NOCKLOCK_VERSION
+#define NOCKLOCK_VERSION ""
+#endif
+/* Exported: a linker that drops unused sections still keeps an exported name. */
+__attribute__((used, visibility("default")))
+const char nocklock_fence_fs_version[] = "NOCKLOCK_FENCE_FS_VERSION=" NOCKLOCK_VERSION;
+
 static fence_config_t g_config;
 static pthread_once_t g_init_once = PTHREAD_ONCE_INIT;
 static unsigned long g_bridge_socket_seq;
@@ -485,7 +495,8 @@ static void report_blocked(const char *path, const char *operation,
     }
 
     /* Connect to Unix domain socket and send. */
-    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    /* CLOEXEC: a program the agent starts must not inherit the report socket. */
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0) {
         errno = saved_errno;
         return;

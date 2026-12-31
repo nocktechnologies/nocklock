@@ -4,6 +4,7 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -357,5 +358,31 @@ func TestInterposerSourceUsesResolvedPathForWriteFamily(t *testing.T) {
 		if !regexp.MustCompile(pattern).MatchString(text) {
 			t.Fatalf("libfence_fs.c missing TOCTOU-safe resolved-path call (regression of #32?): %q", pattern)
 		}
+	}
+}
+
+// TestInterposerSourceOwnSocketsAreCloseOnExec: the sockets the library opens
+// for itself (the blocked-file report socket) and the descriptors it duplicates
+// carry close-on-exec, so a program the agent starts while a report is in
+// flight does not inherit them. The socket() hook keeps the caller's own type
+// flags and is not one of them. The window is a few microseconds, so this is a
+// source check rather than a racy runtime test.
+func TestInterposerSourceOwnSocketsAreCloseOnExec(t *testing.T) {
+	source, err := os.ReadFile("interposer/libfence_fs.c")
+	if err != nil {
+		t.Fatalf("read interposer source: %v", err)
+	}
+	text := string(source)
+	calls := regexp.MustCompile(`\bsocket\s*\(\s*AF_[A-Z0-9]+\s*,([^,]*),`).FindAllStringSubmatch(text, -1)
+	if len(calls) == 0 {
+		t.Fatal("libfence_fs.c: no socket(AF_..., ...) call found; the report socket moved")
+	}
+	for _, call := range calls {
+		if !strings.Contains(call[1], "SOCK_CLOEXEC") {
+			t.Errorf("libfence_fs.c: %q opens a socket without SOCK_CLOEXEC", call[0])
+		}
+	}
+	if regexp.MustCompile(`\bF_DUPFD\b|\bdup[23]?\s*\(`).MatchString(text) {
+		t.Error("libfence_fs.c duplicates a descriptor without close-on-exec; use F_DUPFD_CLOEXEC")
 	}
 }

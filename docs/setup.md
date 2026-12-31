@@ -40,6 +40,8 @@ Build as your user, then copy with `sudo install`. Do not run `sudo make install
 sudo install -D -m 0644 internal/fence/fs/interposer/libfence_fs.so /usr/local/lib/nocklock/libfence_fs.so
 ```
 
+Build the library and the binary from the same checkout with `make build-all`, which writes the same version into both. A release of `nocklock` (version exactly `x.y.z`) refuses a library that carries another version or none, naming both versions and the library path; a development build only warns. Replace an older library in `/usr/local/lib/nocklock/` when you upgrade. For a `nocklock` binary that came without a library (for example a Homebrew install), build one from the source of the same release with `make build-fence-fs VERSION=<version>`, where `<version>` is what `nocklock version` prints without the `NockLock v` prefix; a source tarball without git history otherwise gets `0.0.0-dev`.
+
 If no candidate exists, `wrap` refuses to start with `trusted filesystem fence library not found. Install libfence_fs.so next to the nocklock binary, at /usr/local/lib/nocklock/libfence_fs.so, or at /usr/lib/nocklock/libfence_fs.so; refusing to launch with an untrusted LD_PRELOAD path`.
 
 **Linux, opt-in kernel egress fence** (`--net-fence=netns`) needs a root-owned helper and a constrained sudoers grant. Install the binary first (the source install above), then the helper:

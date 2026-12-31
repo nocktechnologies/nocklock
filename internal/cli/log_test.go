@@ -281,6 +281,83 @@ func TestLogBlockedCollapsesVariableRows(t *testing.T) {
 	}
 }
 
+// TestLogBlockedShowsIncompleteReportsRow: --blocked also lists the
+// file_passed row that says blocked-file reports were cut off, in the text and
+// with --json, filtered by --session and --since like the blocked rows. The row
+// stays not blocked, so the blocked count does not change, and other
+// file_passed rows stay out (the control that the filter still filters).
+func TestLogBlockedShowsIncompleteReportsRow(t *testing.T) {
+	logger := writeLogFixture(t)
+	const oldSession = "dddddddd-0000-4000-8000-000000000000"
+	for _, e := range []logging.Event{
+		{Timestamp: time.Now().Add(-30 * time.Minute), EventType: logging.EventFilePassed, Category: "filesystem", Detail: logging.ReportsIncompleteDetail, SessionID: logTestTwinOne},
+		{Timestamp: time.Now().Add(-48 * time.Hour), EventType: logging.EventFilePassed, Category: "filesystem", Detail: logging.ReportsIncompleteDetail, SessionID: oldSession},
+	} {
+		if err := logger.Log(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cutLine := "  file_passed: " + logging.ReportsIncompleteDetail + "\n"
+
+	out, err := runLog(t, "--blocked", "--session", logTestTwinOne)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, cutLine) || !strings.Contains(out, "  file_blocked: open /one\n") {
+		t.Errorf("--blocked for a cut run does not list the cut row with the blocked row:\n%s", out)
+	}
+	if !strings.HasSuffix(out, "Total: 2 event(s) across 1 session(s), 1 blocked, 1 passed\n") {
+		t.Errorf("the cut row changed the blocked count:\n%s", out)
+	}
+
+	out, err = runLog(t, "--blocked", "--session", logTestTwinTwo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "file_passed:") || !strings.Contains(out, "  file_blocked: open /two\n") {
+		t.Errorf("--blocked for a complete run lists a passed row or misses its blocked row:\n%s", out)
+	}
+
+	out, err = runLog(t, "--blocked", "--json", "--session", logTestTwinOne)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var events []logging.Event
+	if err := json.Unmarshal([]byte(out), &events); err != nil {
+		t.Fatalf("--json output: %v\n%s", err, out)
+	}
+	var cut int
+	for _, e := range events {
+		if e.Detail == logging.ReportsIncompleteDetail {
+			cut++
+			if e.Blocked || e.EventType != logging.EventFilePassed {
+				t.Errorf("cut row in --json is %s blocked=%v, want file_passed, not blocked", e.EventType, e.Blocked)
+			}
+		}
+	}
+	if cut != 1 || len(events) != 2 {
+		t.Errorf("--json --blocked rows = %d with %d cut rows, want 2 with 1:\n%s", len(events), cut, out)
+	}
+
+	out, err = runLog(t, "--blocked")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(out, cutLine); got != 2 {
+		t.Errorf("--blocked lists %d cut rows, want 2:\n%s", got, out)
+	}
+	if strings.Contains(out, "open /two-passed") || strings.Contains(out, "open README.md") {
+		t.Errorf("--blocked lists an ordinary passed row:\n%s", out)
+	}
+	out, err = runLog(t, "--blocked", "--since", "2h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(out, cutLine); got != 1 {
+		t.Errorf("--blocked --since 2h lists %d cut rows, want 1 (the 48h-old one is out):\n%s", got, out)
+	}
+}
+
 // fileReportDetail returns a Linux file_blocked detail as the collector
 // writes it, with the given report values and an observed program.
 func fileReportDetail(path, operation, reason string) string {

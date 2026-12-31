@@ -564,7 +564,19 @@ var wrapCmd = &cobra.Command{
 					libPath, err := findLibFenceFS()
 					if err != nil {
 						logEvent(logging.EventFileBlocked, "filesystem", err.Error(), true)
+						cmd.SilenceUsage = true
 						return err
+					}
+					// The library that would be loaded is judged; another
+					// version does not fall through to the next location.
+					if verr := checkFenceLibraryVersion(libPath); verr != nil {
+						if verr.refuse {
+							logEvent(logging.EventFileBlocked, "filesystem", verr.problem, true)
+							cmd.SilenceUsage = true
+							return verr
+						}
+						fmt.Fprintln(cmd.ErrOrStderr(), "NockLock: warning: "+verr.problem)
+						logEvent(logging.EventFilePassed, "filesystem", verr.problem, false)
 					}
 
 					fsCfg.WaitForAck = len(effectiveCfg.Network.Lookback) > 0
@@ -1281,7 +1293,7 @@ var wrapCmd = &cobra.Command{
 		eventsWg.Wait()
 		runReportsCut = fsFence != nil && fsFence.ReportsCut()
 		if runReportsCut {
-			logEvent(logging.EventFilePassed, "filesystem", "incomplete: the run ended before every report of a blocked file was read", false)
+			logEvent(logging.EventFilePassed, "filesystem", logging.ReportsIncompleteDetail, false)
 		}
 
 		// Join the network proxy — including any in-flight look-back write — before
