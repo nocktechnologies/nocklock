@@ -206,7 +206,9 @@ func TestLoadProfileGoose(t *testing.T) {
 }
 
 // Every preset but claude-code grants its own paths, the generic
-// config's named system read paths, /etc/gitconfig and /etc/ssl/openssl.cnf, and nothing else.
+// config's named system read paths, /etc/gitconfig and /etc/ssl/openssl.cnf,
+// and nothing else. /tmp/ is not in the maps below: it comes first in the
+// generic config's list.
 func TestPresetSystemGrantsMatchDefaultConfig(t *testing.T) {
 	for name, own := range map[string][]string{
 		"codex":      {"~/.codex/", "~/.cache/"},
