@@ -95,15 +95,7 @@ func TestWrapOwnConfigPresetGenericInitRunsGitAndNode(t *testing.T) {
 		"# branch.oid (initial)": gitStatus,
 		"root:":                  {"wrap", "--", "env", "-u", "LD_PRELOAD", "cat", "/etc/passwd"},
 	}
-	node := ""
-	for _, name := range []string{"node", "/usr/bin/node"} {
-		if path, err := exec.LookPath(name); err == nil && node == "" {
-			if path, err = filepath.EvalSymlinks(path); err == nil && strings.HasPrefix(path, "/usr/") {
-				node = path
-			}
-		}
-	}
-	if node == "" {
+	if node := systemNode(); node == "" {
 		t.Logf("WARNING: NODE CASE NOT RUN: no node below /usr, the only place this config can start one from")
 	} else {
 		allowed["NODE_OK"] = []string{"wrap", "--", node, "-e", "console.log('NODE_OK')"}

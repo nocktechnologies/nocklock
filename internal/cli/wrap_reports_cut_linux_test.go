@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"errors"
 	"net"
 	"os"
 	"os/exec"
@@ -21,6 +22,8 @@ const (
 	holdReportArg = "nocklock-test-hold-report"
 	reportsCutRow = "incomplete: the run ended before every report of a blocked file was read"
 )
+
+var holderPID = regexp.MustCompile(`HOLDER_PID=(\d+)`)
 
 // Run as the wrapped child with holdReportArg, the test binary connects to the
 // fence's report socket and leaves the connection to a process that outlives it.
@@ -79,18 +82,21 @@ func TestWrapOwnConfigPresetRecordsReportsCut(t *testing.T) {
 				cmd := exec.Command(bin, args...)
 				cmd.Dir = repo
 				out, err := cmd.CombinedOutput()
+				// Ended here, also when the run failed: later the number could belong to another process.
+				if m := holderPID.FindSubmatch(out); m != nil && args[0] == "wrap" {
+					if pid, _ := strconv.Atoi(string(m[1])); pid > 0 {
+						if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+							t.Errorf("end the process that held the connection: %v", err)
+						}
+					}
+				}
 				if err != nil {
 					t.Fatalf("nocklock %v: %v\n%s", args, err, out)
 				}
 				return string(out)
 			}
 			out := run(append([]string{"wrap", "--"}, tc.child...)...)
-			if m := regexp.MustCompile(`HOLDER_PID=(\d+)`).FindStringSubmatch(out); m != nil {
-				pid, _ := strconv.Atoi(m[1])
-				if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
-					t.Errorf("end the process that held the connection: %v", err)
-				}
-			} else if tc.cut {
+			if tc.cut && !holderPID.MatchString(out) {
 				t.Errorf("the child did not name the process that held the connection:\n%s", out)
 			}
 			if got := strings.Contains(out, "the record may be incomplete"); got != tc.cut {
