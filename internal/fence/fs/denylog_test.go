@@ -238,7 +238,7 @@ func TestDenialTailer_EarlyExitWarnsOnceWithStderr(t *testing.T) {
 
 func TestDenialTailer_RepeatedDenialsReportOnceAndDoNotUseCap(t *testing.T) {
 	skipWithoutShell(t)
-	rec := kernelRecord("/dev/dtracehelper")
+	rec := kernelRecord("/p/repeated")
 	real := kernelRecord("/home/u/.ssh/id")
 	var r tailerRecorder
 	tl := StartDenialTailer(r.config(streamArgv(t, strings.Repeat(rec+"\n", 4)+real+"\n"), DenialTag("S"), 2))

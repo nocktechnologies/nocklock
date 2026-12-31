@@ -7,7 +7,7 @@ Most fence decisions are a row in a SQLite `events` table (`internal/logging/log
 
 Allowed-host `network_bytes_out` rows record upstream wire bytes and cumulative bytes per host in a session. A `network_outlier` row is marked for the `log --blocked` alert surface but has `action=alert_only`: it does not mean traffic was denied. See [network fence](network-fence.md) for coverage and the fixed ceiling.
 
-Not every crossing is logged. No row is written for: allowed file access; file denials that bypass the interposer (static binaries, raw syscalls, cleared `LD_PRELOAD`), so file denials are logged only some of the time; packets dropped by the kernel floor; `ADVISORY` proxy bypass; Linux `CONFINED` AF_UNIX connects.
+Not every crossing is logged. No row is written for: allowed file access; file denials that bypass the interposer (static binaries, raw syscalls, cleared `LD_PRELOAD`), so file denials are logged only some of the time; macOS write denials on `/dev/dtracehelper` (every program opens it at startup; Seatbelt denies every write operation on it with `no-log`); packets dropped by the kernel floor; `ADVISORY` proxy bypass; Linux `CONFINED` AF_UNIX connects.
 
 Audit and local/remote anchor verification append one shared notice after the
 verdict and any boundary notes, including when verification fails:

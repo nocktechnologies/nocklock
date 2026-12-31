@@ -70,7 +70,10 @@ On Linux, the generic config (`nocklock init` without a preset) grants read-only
 `nsswitch.conf`, `hosts`, and `resolv.conf` (name resolution), `localtime`
 (timezone), and public CA trust in the Debian/Alpine (`/etc/ssl/certs/`)
 and RHEL/Fedora (`/etc/pki/tls/certs/`, `/etc/pki/ca-trust/extracted/`)
-layouts. They do not grant all of
+layouts. It also grants `/etc/gitconfig` and `/etc/ssl/openssl.cnf`, which `git`
+and `node` need to start, so do not keep a token in `/etc/gitconfig`. A config
+written by v1.2.0 or earlier lacks these two: add them to `filesystem.allow`.
+These grants do not cover all of
 `/etc/`: files such as `/etc/environment` and TLS private keys stay outside
 the default allowlist. Loader configuration (`ld.so.conf*`), CA maintenance
 configuration, and alternatives directories are not needed by these runtime
@@ -86,6 +89,14 @@ nocklock init --runtime codex
 nocklock init --runtime aider
 nocklock init --runtime gemini-cli
 ```
+
+On Linux, these three presets, `opencode` and `goose` grant the generic config's
+read-only system paths plus `/etc/gitconfig` and `/etc/ssl/openssl.cnf`, so do
+not keep a token in `/etc/gitconfig`. An agent installed in your home
+folder, for example with `nvm` or `pipx`, also needs its folder in
+`filesystem.allow`. A preset config from v1.2.0 or earlier lacks some of these
+paths, and `wrap`, `git` or `node` stops with "permission denied": run the `init`
+command with `--diff` and add the `filesystem.allow` lines it prints.
 
 The OpenCode and Goose presets (`init --runtime opencode` or `goose`) read
 exactly their own config directory, `~/.config/opencode` or `~/.config/goose`,
@@ -154,6 +165,7 @@ Kernel enforcement and event collection have different coverage. A signed, hash-
 - Allowed file reads and writes.
 - File denials that bypass the Linux interposer (static binaries, raw syscalls, children that clear `LD_PRELOAD`). Where Landlock is engaged, the kernel still denies those opens but writes no row. Where Landlock is off or degraded, they are not denied either (see "Philosophy").
 - macOS file denials the unified log drops under load. Capture there is best effort.
+- macOS write denials on `/dev/dtracehelper`, which every program opens for writing at startup. Seatbelt denies every write operation on that device with `no-log` when the root write rules or the hardened rules are active, so a clean run records no blocked file, and a deliberate write to the device is denied without a row (`internal/fence/fs/sbpl.go`).
 - Packets dropped by the kernel floor (the netns default-drop floor at `KERNEL` egress, and the Seatbelt network deny). No per-attempt row today (design card N11634).
 - Seccomp `socket()` denials. The filter returns a plain `EPERM` with no log action, so the child sees the error and no row is written (`internal/fence/syscallfence/seccomp_linux.go`).
 - The Seatbelt `mach-lookup` deny of `com.apple.mDNSResponder` and `com.apple.mDNSResponderHelper`. The denial tailer keeps file operations and recognized Keychain service denials, but not resolver denials (`internal/fence/fs/denylog.go`).

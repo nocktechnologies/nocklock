@@ -35,6 +35,9 @@ allow = [
     "/etc/ssl/certs/",
     "/etc/pki/tls/certs/",
     "/etc/pki/ca-trust/extracted/",
+    # git and node stop when they may not open these, even if git's does not exist.
+    "/etc/gitconfig",
+    "/etc/ssl/openssl.cnf",
 ]
 deny = [
     "~/.ssh/",

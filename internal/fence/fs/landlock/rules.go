@@ -250,7 +250,7 @@ func baselineDeviceRules(abi int, denyPaths []string) []PathRule {
 		if _, err := os.Stat(n.path); err != nil {
 			continue
 		}
-		if deniedByConfig(n.path, denyPaths) {
+		if DeniedByConfig(n.path, denyPaths) {
 			continue
 		}
 		rules = append(rules, PathRule{Path: n.path, Access: n.access, Rights: n.rights & handled})
@@ -290,9 +290,10 @@ func IsBaselineDeviceNode(path string) bool {
 	return false
 }
 
-// deniedByConfig reports whether path is covered by any configured deny path
-// (the deny path is the node itself or an ancestor directory of it).
-func deniedByConfig(path string, denyPaths []string) bool {
+// DeniedByConfig reports whether the cleaned path overlaps any configured deny
+// path: it is the deny path, lies beneath it, or is an ancestor directory of it.
+// A grant of such a path is refused by assertDenyPathsEnforceable.
+func DeniedByConfig(path string, denyPaths []string) bool {
 	for _, d := range denyPaths {
 		dc := filepath.Clean(d)
 		if dc == "" || dc == "." {

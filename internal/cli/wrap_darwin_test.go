@@ -622,8 +622,8 @@ func assertOneFileBlockedRow(t *testing.T, project, path string) {
 			t.Errorf("denial row = category %q blocked %d session %q; want filesystem/1/%q", category, blocked, session, sessionID)
 		}
 	}
-	// Other file_blocked rows may exist: every process also trips the fence's
-	// base write deny on /dev/dtracehelper at startup. The denied path must
+	// Only rows naming path are counted, so a denial the shell itself trips
+	// elsewhere cannot mask a missing or duplicated row. The denied path must
 	// appear exactly once.
 	if len(details) != 1 || details[0] != "file-read-data "+path {
 		t.Fatalf("want exactly one file_blocked row %q, got %q", "file-read-data "+path, details)
@@ -632,6 +632,74 @@ func assertOneFileBlockedRow(t *testing.T, project, path string) {
 	var verifyOut bytes.Buffer
 	if err := runAuditVerify(context.Background(), &verifyOut, "", false); err != nil {
 		t.Fatalf("audit chain with denial row does not verify: %v\n%s", err, verifyOut.String())
+	}
+}
+
+// TestWrapMacOSCleanRunRecordsNoFileBlockedRow proves a wrapped command that
+// touches nothing forbidden leaves no file_blocked row, under the root write
+// confinement alone and under the hardened rules. macOS opens
+// /dev/dtracehelper for writing when a program starts; the profile denies
+// that open without logging it. A child that opens the device itself is still
+// refused, and a forbidden write in that same session records its row, which
+// proves the denial stream delivers records.
+func TestWrapMacOSCleanRunRecordsNoFileBlockedRow(t *testing.T) {
+	for _, tc := range []struct {
+		name, enforcement string
+		wantHardening     int
+	}{
+		{"root write confinement", "off", 0},
+		{"hardened rules", "required", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			project, secret, run := denialLogProject(t)
+			policy := strings.Replace(config.DefaultTOML(), "allow_all = false", "allow_all = true", 1)
+			writeTestConfig(t, project, strings.Replace(policy, "\nenforcement = \"required\"", "\nenforcement = \""+tc.enforcement+"\"", 1))
+
+			wantExitCode(t, run("/bin/echo", "clean"), 0)
+
+			if n := macOSSyscallHardeningEvents(t, project); n != tc.wantHardening {
+				t.Fatalf("test premise: hardened-SBPL audit events = %d, want %d", n, tc.wantHardening)
+			}
+			db, err := sql.Open("sqlite", resolvedAuditDB(t, project))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			fileBlocked := func() (int, string) {
+				t.Helper()
+				var n int
+				var details sql.NullString
+				if err := db.QueryRow(`SELECT COUNT(*), group_concat(detail, ' | ') FROM events WHERE event_type = 'file_blocked'`).Scan(&n, &details); err != nil {
+					t.Fatal(err)
+				}
+				return n, details.String
+			}
+			if n, details := fileBlocked(); n != 0 {
+				t.Fatalf("a clean /bin/echo recorded %d file_blocked rows: %s", n, details)
+			}
+
+			// Outside the fence the device opens for writing, so a refusal
+			// inside it is the fence's.
+			if out, err := exec.Command("/bin/sh", "-c", `( exec 3>>/dev/dtracehelper )`).CombinedOutput(); err != nil {
+				t.Fatalf("test premise: unfenced write open of /dev/dtracehelper failed: %v: %s", err, out)
+			}
+			// In one session: the open is refused and unrecorded, and a
+			// forbidden write records its row, which proves this session's
+			// denial stream delivers records.
+			err = run("/bin/sh", "-c", `( exec 3>>/dev/dtracehelper ) 2>/dev/null && exit 3; printf changed 2>/dev/null >"$1" || exit 7`, "sh", secret)
+			var ec *exitCodeError
+			if errors.As(err, &ec) && ec.code == 3 {
+				t.Fatal("FENCE FAILED OPEN: write open of /dev/dtracehelper succeeded")
+			}
+			wantExitCode(t, err, 7)
+			if got, err := os.ReadFile(secret); err != nil || string(got) != "not-a-real-key" {
+				t.Fatalf("forbidden file after denied write = %q, %v; want unchanged", got, err)
+			}
+			n, details := fileBlocked()
+			if n != 1 || !strings.HasPrefix(details, "file-write") || !strings.HasSuffix(details, " "+secret) {
+				t.Fatalf("want one file_blocked row, for the forbidden write to %s, got %d: %s", secret, n, details)
+			}
+		})
 	}
 }
 

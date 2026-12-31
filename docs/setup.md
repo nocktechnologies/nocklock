@@ -59,7 +59,9 @@ nocklock init --runtime claude-code   # choose your agent
 nocklock wrap -- claude
 ```
 
-Choose a runtime preset with `nocklock init --runtime <name>` (`claude-code`, `codex`, `aider`, `gemini-cli`, `opencode`, `goose`; list them with `nocklock wrap --profile list`). `init` never overwrites an existing `.nock/config.toml`. For an existing project, run `nocklock init --runtime <name> --diff`, review the changes, and edit the config. Use plain `nocklock init` for a generic command that needs no provider credentials.
+Choose a runtime preset with `nocklock init --runtime <name>` (`claude-code`, `codex`, `aider`, `gemini-cli`, `opencode`, `goose`; list them with `nocklock wrap --profile list`). `init` never overwrites an existing `.nock/config.toml`. For an existing project, run `nocklock init --runtime <name> --diff`, review the changes, and edit the config. On Linux, a `codex`, `gemini-cli` or `aider` config from v1.2.0 or earlier needs this: it grants no system folder, so `wrap` stops with "permission denied". Use plain `nocklock init` for a generic command that needs no provider credentials.
+
+**Agent installed in your home folder (Linux)**: the fence allows system folders such as `/usr`, not `~/.local`. If `claude` is a link in `~/.local/bin`, `wrap` stops with `cannot start` and prints the entry to add to `filesystem.allow`, usually the folder the link leads to. The agent can then read everything in that folder. If the config has no `filesystem.allow` line, adding one replaces the default list, so copy the full list from a new `nocklock init` config first. If the program is in a folder the fence always blocks, such as `~/.config`, no entry can allow it: install it in another folder. Entries you add do not widen a `--profile` preset; run `wrap` without that flag to use them.
 
 `nocklock wrap --dry-run` validates the config without starting any fence or command. `nocklock validate [path]` prints the effective policy.
 
@@ -76,7 +78,7 @@ Choose a runtime preset with `nocklock init --runtime <name>` (`claude-code`, `c
 | Audit log intact | `nocklock verify --audit` | `AUTHENTIC` (signed and checked against the local managed key or `--ed25519-pub`), or `CONSISTENT` (chain intact; unsigned, or signed with no key available to check it); see `docs/how-it-works/audit-log.md` |
 | What was blocked | `nocklock log --blocked`, `nocklock status` | per-session blocked events |
 
-On Linux `CONFINED` below Landlock ABI 9, `doctor` returns `PARTIAL` (exit 3) because other Unix sockets remain reachable. Default `wrap` warns and runs; set `network.require_unix_socket_isolation = true` to refuse instead. The ABI 9 enforcement branch still needs real-kernel validation.
+On Linux `CONFINED` below Landlock ABI 9, `doctor` returns `PARTIAL` (exit 3) because other Unix sockets remain reachable. Default `wrap` warns and runs; set `network.require_unix_socket_isolation = true` to refuse instead. At ABI 9 or later, the signed kernel receipt published with each tagged release since v0.17.1 tests denial of a pathname socket outside `filesystem.root` and of an abstract socket. It does not cover sockets inside `filesystem.root` (`docs/how-it-works/network-fence.md`).
 
 `wrap` prints and signs the effective egress level each session (`KERNEL`, `CONFINED`, `SEATBELT`, `ADVISORY`, `OFF`, `UNREACHABLE`). Read it: `ADVISORY` means a client that ignores `HTTP_PROXY` can reach any host. Set `network.require_enforced = true` or pass `--require-enforced-egress` to refuse such levels (`docs/how-it-works/network-fence.md`).
 
