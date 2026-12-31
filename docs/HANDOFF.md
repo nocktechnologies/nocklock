@@ -6,6 +6,8 @@ No internal host names, personal names or absolute home paths: `scripts/check-pu
 
 ## What changed
 
+- 2026-12-31: `refuse_unresolved` in `internal/fence/fs/interposer/libfence_fs.c` answers `ENOENT`, without an event, for a missing parent folder at a place the policy allows; every other unresolved path keeps `EACCES` and its event. Git needs this to create `.git` and its object folders. `chmod`, `chown`, `truncate` and `utimensat` keep `EACCES` for a missing parent. Still open: with the generic config Git stops at `/etc/gitconfig`, which that config does not allow.
+
 - 2026-12-28: `docs/setup.md` and `docs/design/linux-packaging.md` now describe the signed Landlock ABI 9 kernel receipt instead of calling the rules unvalidated. The other pages already said so.
 
 - 2026-12-24: `internal/fence/fs/sbpl.go` emits `(deny file-write* file-write-data (literal "/dev/dtracehelper") (with no-log))` once, after the logged write denies, when the root write rules or the hardened rules are active. The startup open stays blocked and is no longer recorded; no rule allows the device. `TestGenerateProfile_DTraceHelperDeniedWithoutLog` pins the rule and its order. `TestWrapMacOSCleanRunRecordsNoFileBlockedRow` (macOS CI only) proves, under enforcement `off` and `required`, that `/bin/echo` records 0 `file_blocked` rows, that the device opens for writing outside the fence, and that in one wrapped session a child's own open of the device is refused with no row while a forbidden write records its row. A deliberate write to the device is denied without a row too; `README.md` and `docs/how-it-works/audit-log.md` list it among the denials that write no row.
