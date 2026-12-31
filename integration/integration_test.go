@@ -1314,7 +1314,7 @@ func TestLandlockBlocksAuditDirWriteAfterChildClearsLDPreload(t *testing.T) {
 			control := filepath.Join(dir, "control-"+try.name+".txt")
 
 			stdout, stderr, exitCode := runNocklock(t, dir, nil, "wrap", "--", helper, "create", control, try.mode, try.target)
-			skipWithoutLandlock(t, stderr)
+			// setupLandlockAuditProject already proved Landlock works here; a Landlock failure now is red, not a skip.
 			if _, err := os.Stat(control); err != nil {
 				t.Fatalf("control: the child could not write in its own project (exit=%d stderr=%q): %v", exitCode, stderr, err)
 			}
