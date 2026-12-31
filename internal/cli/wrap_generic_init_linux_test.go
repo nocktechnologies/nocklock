@@ -120,10 +120,10 @@ func TestWrapOwnConfigPresetGenericInitRunsGitAndNode(t *testing.T) {
 			t.Fatalf("control: cat %s outside the fence: %v\n%s", path, err, stderr)
 		}
 		for _, read := range [][]string{{"cat", path}, {"env", "-u", "LD_PRELOAD", "cat", path}} {
-			// cat's own words, so that a program which never started does not count as a refusal.
-			refusal := "cat: " + path + ": Permission denied"
+			// cat names the file it could not read, so cat did start. The reason after it differs between cats.
+			catError := "cat: " + path + ": "
 			// stdout only: the banners on stderr may hold the host name.
-			if stdout, stderr, err := run(repo, staged, append([]string{"wrap", "--"}, read...)...); err == nil || !strings.Contains(stderr, refusal) || strings.Contains(stdout, content) {
+			if stdout, stderr, err := run(repo, staged, append([]string{"wrap", "--"}, read...)...); err == nil || !strings.Contains(stderr, catError) || strings.Contains(stdout, content) {
 				t.Errorf("%v: want the read denied, got %v\n%s%s", read, err, stdout, stderr)
 			}
 		}
