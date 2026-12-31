@@ -2,10 +2,15 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	fsfence "github.com/nocktechnologies/nocklock/internal/fence/fs"
 	"github.com/nocktechnologies/nocklock/internal/fence/fs/landlock"
@@ -51,6 +56,8 @@ var landlockExecCmd = &cobra.Command{
 		// restrict_self and execve run on the same task. No UnlockOSThread: execve
 		// replaces the process image, so the locked thread is never returned.
 		runtime.LockOSThread()
+		// The user ran wrap, not this shim, so its usage text would only confuse.
+		cmd.SilenceUsage = true
 
 		if len(args) > 0 && args[0] == "--" {
 			args = args[1:]
@@ -62,11 +69,13 @@ var landlockExecCmd = &cobra.Command{
 		// Stage 1: Landlock (filesystem). Optional — the shim is also used when
 		// only the syscall fence is active, so an absent rules env means "no FS
 		// fence", not an error.
+		var granted []landlock.PathRule
 		if raw := os.Getenv(landlockRulesEnv); raw != "" {
 			spec, err := landlock.UnmarshalSpec(raw)
 			if err != nil {
 				return fmt.Errorf("invalid Landlock rules: %w", err)
 			}
+			granted = spec.Paths
 			if err := landlock.Apply(spec); err != nil {
 				return fmt.Errorf("failed to apply Landlock rules: %w", err)
 			}
@@ -92,8 +101,118 @@ var landlockExecCmd = &cobra.Command{
 		// the userspace interposer (see allowSelfProcFS).
 		childEnv := removeEnvVars(os.Environ(), landlockRulesEnv, syscallPolicyEnv)
 		childEnv = allowSelfProcFS(childEnv)
-		return landlock.Exec(args, childEnv)
+		return explainExecFailure(args[0], landlock.Exec(args, childEnv), granted, fenceDenyPaths())
 	},
+}
+
+// explainExecFailure names the program execve refused and, when the Landlock
+// rules do not cover it, the filesystem.allow entry that would. The common case
+// is an agent installed under the home folder, such as a ~/.local/bin symlink
+// into ~/.local/share. Landlock checks the file a symlink leads to, not the
+// link, so only the resolved path matters. granted is empty when no Landlock
+// rules were applied. wrap refuses to start on an entry that overlaps a path in
+// denied, so none is suggested.
+func explainExecFailure(program string, err error, granted []landlock.PathRule, denied []string) error {
+	if err == nil {
+		return nil
+	}
+	// Quoted, so that a control character in a file name cannot forge a line.
+	failure := fmt.Errorf("cannot start %q: %w", program, err)
+	if len(granted) == 0 || !errors.Is(err, fs.ErrPermission) {
+		return failure
+	}
+	// Landlock does not restrict symlink lookups, so this works inside the fence.
+	target, resolveErr := filepath.EvalSymlinks(program)
+	if resolveErr != nil {
+		return failure
+	}
+	if target != filepath.Clean(program) {
+		failure = fmt.Errorf("cannot start %q (a link to %q): %w", program, target, err)
+	}
+	for _, rule := range granted {
+		if rule.Rights&landlock.RightExecute != 0 && (rule.Path == "/" || lexicalPathIsWithinDir(target, rule.Path)) {
+			// wrap has checked that the program itself is executable, so the
+			// refusal is most likely about the interpreter or the ELF loader.
+			return fmt.Errorf("%w. The filesystem fence allows this file, so the refusal is about something else, usually another file it needs.\nfix: a script needs the program on its first line (#!), a binary needs its loader (often in /lib64). Check that filesystem.allow covers that file, that it is executable, and that its disk is not mounted noexec", failure)
+		}
+	}
+	for _, deny := range denied {
+		if landlock.DeniedByConfig(target, []string{deny}) {
+			return fmt.Errorf("%w. The filesystem fence always blocks %q (a built-in deny or a filesystem.deny entry), and wrap refuses a filesystem.allow entry for anything in it.\nfix: install the program in a folder outside it", failure, deny)
+		}
+	}
+	entry, ok := tomlString(allowEntryFor(target, denied))
+	if !ok {
+		return fmt.Errorf("%w. The filesystem fence does not allow that file.\nfix: its name is not valid UTF-8, so it cannot be written in .nock/config.toml. Move or rename the program, then run wrap again", failure)
+	}
+	return fmt.Errorf("%w. The filesystem fence does not allow that file.\nfix: to let the agent read and run it, add %s to filesystem.allow in .nock/config.toml, then run wrap again. If the file has no allow line, adding one replaces the default list: copy the full list from a new config first. An entry you add there does not widen a --profile preset", failure, entry)
+}
+
+// tomlString returns s as a TOML basic string, quotes included, that is safe to
+// paste into a config file and to print on a terminal: every control and other
+// non-printable rune is escaped. ok is false when s is not valid UTF-8, which
+// TOML cannot express.
+func tomlString(s string) (quoted string, ok bool) {
+	if !utf8.ValidString(s) {
+		return "", false
+	}
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch {
+		case r == '\\':
+			b.WriteString(`\\`)
+		case r == '"':
+			b.WriteString(`\"`)
+		case r == '\b':
+			b.WriteString(`\b`)
+		case r == '\t':
+			b.WriteString(`\t`)
+		case r == '\n':
+			b.WriteString(`\n`)
+		case r == '\f':
+			b.WriteString(`\f`)
+		case r == '\r':
+			b.WriteString(`\r`)
+		case r < 0x20 || r == 0x7f:
+			fmt.Fprintf(&b, `\u%04X`, r)
+		case unicode.IsPrint(r):
+			b.WriteRune(r)
+		case r > 0xffff:
+			fmt.Fprintf(&b, `\U%08X`, r)
+		default:
+			fmt.Fprintf(&b, `\u%04X`, r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String(), true
+}
+
+// allowEntryFor returns the filesystem.allow entry to suggest for a program: its
+// folder, so that an update which renames the file still runs, or only the file
+// when the folder holds the user's home and would expose everything in it, or
+// holds a denied path and would be refused.
+func allowEntryFor(target string, denied []string) string {
+	dir := filepath.Dir(target)
+	home, err := os.UserHomeDir()
+	if dir == "/" || err != nil || pathIsWithinDir(home, dir) || landlock.DeniedByConfig(dir, denied) {
+		return target
+	}
+	return dir + "/"
+}
+
+// fenceDenyPaths returns the denies wrap checks filesystem.allow entries against:
+// the resolved list wrap already hands the interposer, plus the built-in denies,
+// because an own-config profile leaves ~/.config out of that list.
+func fenceDenyPaths() []string {
+	var denied []string
+	if policy, err := fsfence.ParseSerialized(os.Getenv(fsfence.EnvFSAllowed)); err == nil {
+		denied = policy.DenyPaths
+	}
+	for _, path := range fsfence.DefaultSensitivePaths() {
+		denied = append(denied, resolvePathBestEffort(path))
+	}
+	return denied
 }
 
 func ensureLandlockExecPrefix(prefix []string) ([]string, error) {
