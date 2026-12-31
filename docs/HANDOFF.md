@@ -6,6 +6,8 @@ No internal host names, personal names or absolute home paths: `scripts/check-pu
 
 ## What changed
 
+- 2026-12-31: the `codex`, `gemini-cli` and `aider` presets grant the default config's named read-only system paths, plus `/etc/gitconfig` and `/etc/ssl/openssl.cnf`. `TestPresetSystemGrantsMatchDefaultConfig` pins the exact list. `TestWrapOwnConfigPresetsStartCommands` runs all six presets through `wrap` with the project and the binary below no allowed folder; it needs a built binary (`NOCKLOCK_TEST_BIN`) with `libfence_fs.so` beside it.
+
 - 2026-12-28: `docs/setup.md` and `docs/design/linux-packaging.md` now describe the signed Landlock ABI 9 kernel receipt instead of calling the rules unvalidated. The other pages already said so.
 
 - 2026-12-24: `internal/fence/fs/sbpl.go` emits `(deny file-write* file-write-data (literal "/dev/dtracehelper") (with no-log))` once, after the logged write denies, when the root write rules or the hardened rules are active. The startup open stays blocked and is no longer recorded; no rule allows the device. `TestGenerateProfile_DTraceHelperDeniedWithoutLog` pins the rule and its order. `TestWrapMacOSCleanRunRecordsNoFileBlockedRow` (macOS CI only) proves, under enforcement `off` and `required`, that `/bin/echo` records 0 `file_blocked` rows, that the device opens for writing outside the fence, and that in one wrapped session a child's own open of the device is refused with no row while a forbidden write records its row. A deliberate write to the device is denied without a row too; `README.md` and `docs/how-it-works/audit-log.md` list it among the denials that write no row.
@@ -152,5 +154,5 @@ No internal host names, personal names or absolute home paths: `scripts/check-pu
 ## Still open
 
 - The opencode and goose own config directories are read only, like the claude-code and codex login stores. A missing `allow_rw` path fails Landlock setup while a missing `allow` path is skipped, so moving them to `allow_rw` would refuse startup for users without every listed directory.
-- The codex and gemini-cli presets grant no system paths, so on Linux the wrapped child cannot exec `/bin/sh` or a dynamic loader.
+- On Linux, `git` stops with "unable to access '/etc/gitconfig'" under the generic config and the opencode and goose presets, even when that file does not exist: the interposer answers EACCES, not ENOENT, for an ungranted path. A `node` that reads `/etc/ssl/openssl.cnf` stops there too. The codex, gemini-cli and aider presets grant both files.
 - `docs/REPO-MAP.md` states the commit its paths were verified at; restamp it whenever you touch it.

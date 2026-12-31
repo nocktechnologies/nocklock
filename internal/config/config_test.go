@@ -205,6 +205,28 @@ func TestLoadProfileGoose(t *testing.T) {
 	}
 }
 
+// The codex, gemini-cli and aider presets grant their own paths, the generic
+// config's named system read paths, /etc/gitconfig and /etc/ssl/openssl.cnf, and nothing else.
+func TestPresetSystemGrantsMatchDefaultConfig(t *testing.T) {
+	for name, own := range map[string][]string{
+		"codex":      {"~/.codex/", "~/.cache/"},
+		"gemini-cli": {"~/.gemini/"},
+		"aider":      {"~/.aider/"},
+	} {
+		cfg, err := LoadProfile(name)
+		if err != nil {
+			t.Fatalf("LoadProfile(%s): %v", name, err)
+		}
+		want := append(append(own, DefaultConfig().Filesystem.Allow...), "/etc/gitconfig", "/etc/ssl/openssl.cnf")
+		if !reflect.DeepEqual(cfg.Filesystem.Allow, want) {
+			t.Errorf("%s filesystem.allow = %v, want %v", name, cfg.Filesystem.Allow, want)
+		}
+		if len(cfg.Filesystem.AllowRW) != 0 {
+			t.Errorf("%s filesystem.allow_rw = %v, want none", name, cfg.Filesystem.AllowRW)
+		}
+	}
+}
+
 func TestLoadProfilesValidateEmbeddedPresets(t *testing.T) {
 	wantNetwork := map[string][]string{
 		"aider":       {"api.anthropic.com", "api.openai.com"},

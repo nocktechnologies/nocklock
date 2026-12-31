@@ -6,6 +6,7 @@ All notable changes to NockLock will be documented in this file.
 
 ### Fixed
 
+- Linux: the `codex`, `gemini-cli` and `aider` presets can start a command again. They granted no system folder, so every `wrap` ended with "Error: permission denied" before the program ran. They now grant the generic config's read-only system paths (`/usr`, `/bin`, `/lib`, `/lib64` and the named files under `/etc`, never all of `/etc`), plus `/etc/gitconfig` and `/etc/ssl/openssl.cnf`, which `git` and `node` need to start. On macOS the presets enforce the same as before. `init` does not rewrite an existing `.nock/config.toml`: run `nocklock init --runtime <name> --diff` in the project and add the `filesystem.allow` lines it prints.
 - Docs: the setup guide and the Linux packaging design no longer say that the Landlock ABI 9 rules still need real-kernel validation. Tagged releases since v0.17.1 publish a signed kernel receipt for them; the guide now names what it covers and what it does not.
 - macOS: a wrapped command that touches nothing forbidden now ends with "NockLock: this run recorded no blocked file or site." The open of `/dev/dtracehelper` that macOS makes when a program starts stays blocked and is no longer recorded: the Seatbelt profile denies every write operation on that device with `no-log` when the root write rules or the hardened rules are active. Before, every such run reported 1 blocked file access.
 
