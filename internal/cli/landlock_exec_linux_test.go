@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nocktechnologies/nocklock/internal/config"
 	fsfence "github.com/nocktechnologies/nocklock/internal/fence/fs"
 	"github.com/nocktechnologies/nocklock/internal/fence/fs/landlock"
 )
@@ -246,5 +247,71 @@ deny = ["~/private"]
 				t.Errorf("program did not run with the suggested entry: %v\n%s", err, out)
 			}
 		})
+	}
+}
+
+// TestWrapOwnConfigPresetNewAllowListReplacesDefault runs wrap end to end (the
+// name matches the CI job that has a built binary). A config without
+// filesystem.allow runs on the default list. A program in the home folder is
+// refused, and the message warns that a new allow list replaces the default.
+// With the suggested entry alone the next start stops at the loader; with the
+// list a new init config writes plus that entry, the program runs.
+func TestWrapOwnConfigPresetNewAllowListReplacesDefault(t *testing.T) {
+	requirePresetUnprivileged(t)
+	bin := nocklockBinary(t)
+	requireInterposerBeside(t, bin)
+
+	base, err := os.MkdirTemp(mustGetwd(t), "preset-replace-default-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	home, repo := filepath.Join(base, "home"), filepath.Join(base, "project")
+	state := filepath.Join(home, ".local", "state")
+	program := filepath.Join(home, "bin", "echo")
+	for _, dir := range []string{repo, state, filepath.Dir(program)} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	copyExecutable(t, "/bin/echo", program)
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", state)
+
+	// The list a new `nocklock init` config writes, read from the same text.
+	text := config.DefaultTOML()
+	start := strings.Index(text, "allow = [")
+	end := start + strings.Index(text[start:], "\n]")
+	if start < 0 || end < start {
+		t.Fatal("cannot find filesystem.allow in the default config text")
+	}
+	defaultList := text[start+len("allow = [") : end]
+
+	wrap := func(t *testing.T, allowLine string) (string, error) {
+		t.Helper()
+		writeTestConfig(t, repo, "[project]\nname = \"replace-default\"\n[filesystem]\nroot = \".\"\nlinux_enforcement = \"required\"\n"+allowLine)
+		cmd := exec.Command(bin, "wrap", "--", program, "ECHO_OK")
+		cmd.Dir = repo
+		cmd.Env = os.Environ()
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+
+	entry := filepath.Dir(program) + "/"
+	out, err := wrap(t, "")
+	if err == nil || strings.Contains(out, "ECHO_OK") {
+		t.Fatalf("program in the home folder ran on the default list: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "add "+strconv.Quote(entry)+" to filesystem.allow") || !strings.Contains(out, "adding one replaces the default list") {
+		t.Errorf("want the entry %q and the warning about the default list:\n%s", entry, out)
+	}
+	// Only the suggested entry: the loader and system folders are gone.
+	out, err = wrap(t, "allow = ["+strconv.Quote(entry)+"]\n")
+	if err == nil || !strings.Contains(out, "needs its loader") {
+		t.Errorf("want a refusal at the loader with only the suggested entry: %v\n%s", err, out)
+	}
+	full := "allow = [" + defaultList + "\n    " + strconv.Quote(entry) + ",\n]\n"
+	if out, err := wrap(t, full); err != nil || !strings.Contains(out, "ECHO_OK") {
+		t.Errorf("program did not run with the default list plus the entry: %v\n%s", err, out)
 	}
 }

@@ -145,7 +145,7 @@ func explainExecFailure(program string, err error, granted []landlock.PathRule, 
 	if !ok {
 		return fmt.Errorf("%w. The filesystem fence does not allow that file.\nfix: its name is not valid UTF-8, so it cannot be written in .nock/config.toml. Move or rename the program, then run wrap again", failure)
 	}
-	return fmt.Errorf("%w. The filesystem fence does not allow that file.\nfix: to let the agent read and run it, add %s to filesystem.allow in .nock/config.toml, then run wrap again. An entry you add there does not widen a --profile preset", failure, entry)
+	return fmt.Errorf("%w. The filesystem fence does not allow that file.\nfix: to let the agent read and run it, add %s to filesystem.allow in .nock/config.toml, then run wrap again. If the file has no allow line, adding one replaces the default list: copy the full list from a new config first. An entry you add there does not widen a --profile preset", failure, entry)
 }
 
 // tomlString returns s as a TOML basic string, quotes included, that is safe to
