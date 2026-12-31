@@ -63,6 +63,8 @@ func TestWrapOwnConfigPresetsStartCommands(t *testing.T) {
 	// A git hook exports GIT_DIR: the fixture must not follow it into that repository.
 	decoy := filepath.Join(home, "decoy.git")
 	t.Setenv("GIT_DIR", decoy)
+	// The caller's PATH may name a git or cat in a folder the presets do not grant.
+	t.Setenv("PATH", "/usr/bin:/bin")
 	// XDG_CONFIG_HOME names the caller's own git config and signing key.
 	env := slices.DeleteFunc(os.Environ(), func(entry string) bool {
 		return strings.HasPrefix(entry, "GIT_") ||
@@ -135,6 +137,7 @@ func TestWrapOwnConfigPresetsStartCommands(t *testing.T) {
 				args []string
 			}{
 				{"ECHO_OK", []string{"/bin/echo", "ECHO_OK"}},
+				{"libfence_fs.so", []string{"printenv", "LD_PRELOAD"}}, // the plain reads below go through the interposer
 				{"SHELL_OK", []string{"/bin/sh", "-c", "echo SHELL_OK"}},
 				{"# branch.oid (initial)", []string{"git", "status", "--porcelain=v2", "--branch"}},
 				{"root:", []string{"cat", "/etc/passwd"}},
