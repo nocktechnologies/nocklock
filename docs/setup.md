@@ -61,7 +61,7 @@ nocklock wrap -- claude
 
 Choose a runtime preset with `nocklock init --runtime <name>` (`claude-code`, `codex`, `aider`, `gemini-cli`, `opencode`, `goose`; list them with `nocklock wrap --profile list`). `init` never overwrites an existing `.nock/config.toml`. For an existing project, run `nocklock init --runtime <name> --diff`, review the changes, and edit the config. Use plain `nocklock init` for a generic command that needs no provider credentials.
 
-**Agent installed in your home folder (Linux)**: the fence allows system folders such as `/usr`, not `~/.local`. If `claude` is a link in `~/.local/bin`, `wrap` stops with `cannot start` and prints the entry to add to `filesystem.allow`, the folder the link leads to. The agent can then read everything in that folder. Entries you add do not widen a `--profile` preset; run `wrap` without that flag to use them.
+**Agent installed in your home folder (Linux)**: the fence allows system folders such as `/usr`, not `~/.local`. If `claude` is a link in `~/.local/bin`, `wrap` stops with `cannot start` and prints the entry to add to `filesystem.allow`, usually the folder the link leads to. The agent can then read everything in that folder. If the program is in a folder the fence always blocks, such as `~/.config`, no entry can allow it: install it in another folder. Entries you add do not widen a `--profile` preset; run `wrap` without that flag to use them.
 
 `nocklock wrap --dry-run` validates the config without starting any fence or command. `nocklock validate [path]` prints the effective policy.
 

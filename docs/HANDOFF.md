@@ -6,7 +6,7 @@ No internal host names, personal names or absolute home paths: `scripts/check-pu
 
 ## What changed
 
-- 2026-12-31: `explainExecFailure` in `internal/cli/landlock_exec.go` turns a refused `execve` in the shim into an error with the `filesystem.allow` entry to add. No grant changed. `TestLandlockExecExplainsUngrantedProgram` runs the shim under Landlock and proves the suggested entry works.
+- 2026-12-31: `explainExecFailure` in `internal/cli/landlock_exec.go` turns a refused `execve` in the shim into an error with the `filesystem.allow` entry to add. No grant changed. `TestLandlockExecExplainsUngrantedProgram` runs the shim under Landlock and proves the suggested entry works. No entry is suggested for a program under a deny, and only the file when its folder holds a denied path: `fenceDenyPaths` reads the resolved denies from `NOCKLOCK_FS_ALLOWED` and adds `DefaultSensitivePaths`. `TestWrapOwnConfigPresetSuggestsOnlyAcceptedAllowEntries` proves both through `wrap`; it needs a built binary (`NOCKLOCK_TEST_BIN`) and otherwise skips.
 
 - 2026-12-28: `docs/setup.md` and `docs/design/linux-packaging.md` now describe the signed Landlock ABI 9 kernel receipt instead of calling the rules unvalidated. The other pages already said so.
 
