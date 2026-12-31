@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	fsfence "github.com/nocktechnologies/nocklock/internal/fence/fs"
 	"github.com/nocktechnologies/nocklock/internal/fence/fs/landlock"
@@ -139,7 +141,51 @@ func explainExecFailure(program string, err error, granted []landlock.PathRule, 
 			return fmt.Errorf("%w. The filesystem fence always blocks %q (a built-in deny or a filesystem.deny entry), and wrap refuses a filesystem.allow entry for anything in it.\nfix: install the program in a folder outside it", failure, deny)
 		}
 	}
-	return fmt.Errorf("%w. The filesystem fence does not allow that file.\nfix: to let the agent read and run it, add %q to filesystem.allow in .nock/config.toml, then run wrap again. An entry you add there does not widen a --profile preset", failure, allowEntryFor(target, denied))
+	entry, ok := tomlString(allowEntryFor(target, denied))
+	if !ok {
+		return fmt.Errorf("%w. The filesystem fence does not allow that file.\nfix: its name is not valid UTF-8, so it cannot be written in .nock/config.toml. Move or rename the program, then run wrap again", failure)
+	}
+	return fmt.Errorf("%w. The filesystem fence does not allow that file.\nfix: to let the agent read and run it, add %s to filesystem.allow in .nock/config.toml, then run wrap again. An entry you add there does not widen a --profile preset", failure, entry)
+}
+
+// tomlString returns s as a TOML basic string, quotes included, that is safe to
+// paste into a config file and to print on a terminal: every control and other
+// non-printable rune is escaped. ok is false when s is not valid UTF-8, which
+// TOML cannot express.
+func tomlString(s string) (quoted string, ok bool) {
+	if !utf8.ValidString(s) {
+		return "", false
+	}
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch {
+		case r == '\\':
+			b.WriteString(`\\`)
+		case r == '"':
+			b.WriteString(`\"`)
+		case r == '\b':
+			b.WriteString(`\b`)
+		case r == '\t':
+			b.WriteString(`\t`)
+		case r == '\n':
+			b.WriteString(`\n`)
+		case r == '\f':
+			b.WriteString(`\f`)
+		case r == '\r':
+			b.WriteString(`\r`)
+		case r < 0x20 || r == 0x7f:
+			fmt.Fprintf(&b, `\u%04X`, r)
+		case unicode.IsPrint(r):
+			b.WriteRune(r)
+		case r > 0xffff:
+			fmt.Fprintf(&b, `\U%08X`, r)
+		default:
+			fmt.Fprintf(&b, `\u%04X`, r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String(), true
 }
 
 // allowEntryFor returns the filesystem.allow entry to suggest for a program: its

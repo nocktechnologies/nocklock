@@ -32,8 +32,23 @@ func TestLandlockExecExplainsUngrantedProgram(t *testing.T) {
 	link := filepath.Join(home, ".local", "bin", "agent")
 	interpreted := filepath.Join(versions, "interpreted")
 	inHome := filepath.Join(home, "tool")
-	interpreter := filepath.Join(home, "runtime", "sh")
-	for _, dir := range []string{versions, filepath.Dir(link), filepath.Dir(interpreter)} {
+	// A #! line splits at a space, so the interpreters live in folders whose
+	// path has none, whatever TMPDIR is. interpreter is never granted; noExec
+	// (below) sits in grantedInterp, which the interpreter subtests do grant.
+	interpRoot, err := os.MkdirTemp("/tmp", "nocklock-interp-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(interpRoot) })
+	if interpRoot, err = filepath.EvalSymlinks(interpRoot); err != nil {
+		t.Fatal(err)
+	}
+	if strings.ContainsAny(interpRoot, " \t\n") {
+		t.Fatalf("interpreter folder %q must have no whitespace", interpRoot)
+	}
+	grantedInterp := filepath.Join(interpRoot, "granted")
+	interpreter := filepath.Join(interpRoot, "ungranted", "sh")
+	for _, dir := range []string{versions, filepath.Dir(link), filepath.Dir(interpreter), grantedInterp} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -94,7 +109,7 @@ func TestLandlockExecExplainsUngrantedProgram(t *testing.T) {
 
 	// The fence allows the program, so the refusal is about another file it
 	// needs. The text must name every cause that gets here, not only the fence.
-	noExec := filepath.Join(versions, "interpreter-without-x")
+	noExec := filepath.Join(grantedInterp, "interpreter-without-x")
 	if err := os.WriteFile(noExec, []byte("#!/bin/sh\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +131,7 @@ func TestLandlockExecExplainsUngrantedProgram(t *testing.T) {
 		{"link to a name with a newline", newlineLink, newlineName},
 	} {
 		t.Run("granted program, "+tc.name, func(t *testing.T) {
-			out, err := run(t, tc.program, versions)
+			out, err := run(t, tc.program, versions, grantedInterp)
 			if err == nil || strings.Contains(out, "does not allow that file") {
 				t.Fatalf("want a refusal that does not blame the program's own path: %v\n%s", err, out)
 			}
