@@ -3,12 +3,14 @@
 package cli
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestWrapOwnConfigPresetsStartCommands runs /bin/echo, /bin/sh, git status and node
@@ -60,13 +62,33 @@ func TestWrapOwnConfigPresetsStartCommands(t *testing.T) {
 	// A git hook exports GIT_DIR: the fixture must not follow it into that repository.
 	decoy := filepath.Join(home, "decoy.git")
 	t.Setenv("GIT_DIR", decoy)
-	env := slices.DeleteFunc(os.Environ(), func(entry string) bool { return strings.HasPrefix(entry, "GIT_") })
+	// XDG_CONFIG_HOME names the caller's own git config and signing key.
+	env := slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		return strings.HasPrefix(entry, "GIT_") ||
+			strings.HasPrefix(entry, "XDG_") && !strings.HasPrefix(entry, "XDG_STATE_HOME=")
+	})
+	command := func(t *testing.T, dir, name string, args ...string) (stdout, stderr string, err error) {
+		t.Helper()
+		const limit = 60 * time.Second
+		ctx, cancel := context.WithTimeout(context.Background(), limit)
+		defer cancel()
+		var outBuf, errBuf strings.Builder
+		cmd := exec.CommandContext(ctx, name, args...)
+		cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = dir, env, &outBuf, &errBuf
+		cmd.WaitDelay = 5 * time.Second // a child that keeps the pipes open must not block Run
+		err = cmd.Run()
+		// Fatal, because a denied-read check would take the error for a refusal.
+		if ctx.Err() != nil {
+			t.Fatalf("%s %v did not finish within %s\n%s%s", name, args, limit, outBuf.String(), errBuf.String())
+		}
+		return outBuf.String(), errBuf.String(), err
+	}
 
 	// Control: outside the fence the same cat prints both files.
 	content := map[string]string{private: "PRIVATE_MARKER"}
 	for _, path := range []string{private, unnamedEtc} {
-		out, err := exec.Command("cat", path).Output()
-		got := strings.TrimSpace(string(out))
+		out, _, err := command(t, home, "cat", path)
+		got := strings.TrimSpace(out)
 		if err != nil || got == "" || !strings.Contains(got, content[path]) {
 			t.Fatalf("control: cat %s outside the fence printed %q: %v", path, out, err)
 		}
@@ -87,20 +109,15 @@ func TestWrapOwnConfigPresetsStartCommands(t *testing.T) {
 	} {
 		t.Run(tc.preset, func(t *testing.T) {
 			repo := filepath.Join(home, "work", tc.preset)
-			gitInit := exec.Command("git", "init", "-q", repo)
-			gitInit.Env = env
-			if out, err := gitInit.CombinedOutput(); err != nil {
-				t.Fatalf("git init: %v\n%s", err, out)
+			if _, stderr, err := command(t, home, "git", "init", "-q", repo); err != nil {
+				t.Fatalf("git init: %v\n%s", err, stderr)
 			}
 			if _, err := os.Lstat(decoy); !os.IsNotExist(err) {
 				t.Fatalf("git init followed the inherited GIT_DIR: %v", err)
 			}
 			run := func(args ...string) (stdout, stderr string, err error) {
-				var outBuf, errBuf strings.Builder
-				cmd := exec.Command(staged, args...)
-				cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = repo, env, &outBuf, &errBuf
-				err = cmd.Run()
-				return outBuf.String(), errBuf.String(), err
+				t.Helper()
+				return command(t, repo, staged, args...)
 			}
 			wrap := []string{"wrap", "--"}
 			if tc.profile {
