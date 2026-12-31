@@ -4,6 +4,16 @@ All notable changes to NockLock will be documented in this file.
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-31
+
+NockLock 1.2.1 repairs Linux. With the `codex`, `gemini-cli` and `aider` presets no command started. With `opencode`, `goose` and the plain config Git stopped at `/etc/gitconfig`, and with `claude-code` it could not create or add files in its own folder. All six presets and a new plain config now start their program, and `git init`, `git add` and `git commit` work in the project.
+
+The log no longer loses refusals at the end of a run. On a busy machine NockLock could refuse a read, miss its record and then say that nothing was blocked. The read itself stayed refused. NockLock now reads every report the program sent before it exited, for at most 5 seconds, and says so when that was not enough, on screen and in the signed log.
+
+When the fence refuses the program you asked `wrap` to run, for example an agent installed in your home folder, the error now names the entry to add to your config.
+
+**Upgrade on Linux:** an existing `.nock/config.toml` does not change by itself. In a project that uses a preset, run `nocklock init --runtime <name> --diff` and add the `filesystem.allow` lines it prints. In a project with a plain config, add `/etc/gitconfig` and `/etc/ssl/openssl.cnf` to `filesystem.allow`. The agent can then read `/etc/gitconfig`: if you keep a token in it, move the token out first.
+
 ### Fixed
 
 - Linux: the `codex`, `gemini-cli` and `aider` presets can start a command again. They granted no system folder, so every `wrap` ended with "Error: permission denied" before the program ran. They now grant the generic config's read-only system paths (`/usr`, `/bin`, `/lib`, `/lib64` and the named files under `/etc`, never all of `/etc`), plus `/etc/gitconfig` and `/etc/ssl/openssl.cnf`, which `git` and `node` need to start. The `opencode` and `goose` presets, where `git` and `node` stopped, now grant those two files as well. `/etc/gitconfig` becomes readable to the agent under these five presets (`claude-code` already grants all of `/etc`): if you keep a token in it, move the token out. Removing that `filesystem.allow` line also hides the file, but `git` then stops. On macOS the presets enforce the same as before. `init` does not rewrite an existing `.nock/config.toml`: run `nocklock init --runtime <name> --diff` in the project and add the `filesystem.allow` lines it prints.

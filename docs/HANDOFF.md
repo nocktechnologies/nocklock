@@ -6,6 +6,8 @@ No internal host names, personal names or absolute home paths: `scripts/check-pu
 
 ## What changed
 
+- 2026-12-31: Cut v1.2.1 notes on next (contents in `CHANGELOG.md`). Since v1.2.0 no command, flag, exit code or config-key default changed. `docs/reference/cli.md` adds the `incomplete:` row and warning at the end of a run whose reports were cut off. Still open: promotion to main, tagging, publication, and the v1.2.0 to v1.2.1 run of `linux-release-acceptance.yml`.
+
 - 2026-12-31: the `codex`, `gemini-cli`, `aider`, `opencode` and `goose` presets grant the default config's named read-only system paths, plus `/etc/gitconfig` and `/etc/ssl/openssl.cnf`. `TestPresetSystemGrantsMatchDefaultConfig` pins the exact list. `TestWrapOwnConfigPresetsStartCommands` runs all six presets through `wrap` with the project and the binary below no allowed folder; it needs a built binary (`NOCKLOCK_TEST_BIN`) with `libfence_fs.so` beside it.
 
 - 2026-12-31: `refuse_unresolved` in `internal/fence/fs/interposer/libfence_fs.c` answers `ENOENT`, without an event, for a missing parent folder at a place the policy allows; every other unresolved path keeps `EACCES` and its event. Git needs this to create `.git` and its object folders. `chmod`, `chown`, `truncate` and `utimensat` keep `EACCES` for a missing parent.
