@@ -279,13 +279,11 @@ func TestWrapOwnConfigPresetNewAllowListReplacesDefault(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", state)
 
 	// The list a new `nocklock init` config writes, read from the same text.
-	text := config.DefaultTOML()
-	start := strings.Index(text, "allow = [")
-	end := start + strings.Index(text[start:], "\n]")
-	if start < 0 || end < start {
+	_, rest, found := strings.Cut(config.DefaultTOML(), "allow = [")
+	defaultList, _, closed := strings.Cut(rest, "\n]")
+	if !found || !closed {
 		t.Fatal("cannot find filesystem.allow in the default config text")
 	}
-	defaultList := text[start+len("allow = [") : end]
 
 	wrap := func(t *testing.T, allowLine string) (string, error) {
 		t.Helper()
