@@ -81,7 +81,7 @@ func TestCompareFenceLibraryVersion(t *testing.T) {
 		{"other version, git describe", "1.2.1", "1.2.1-3-gabc-dirty", []string{"is version 1.2.1"}, false},
 		{"other version, candidate", "1.2.1", "0.0.0-candidate.abc", []string{"is version 1.2.1"}, false},
 		{"v-prefixed nocklock is no release", "1.2.1", "v1.2.1", []string{"is version 1.2.1"}, false},
-		{"no version, empty nocklock version", "", "", []string{"carries no readable version"}, false},
+		{"no version, empty nocklock version", "", "", []string{"carries no readable version", "but this nocklock carries no version; replace it"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := writeFakeFenceLibrary(t, t.TempDir(), versionedBody(tc.lib))

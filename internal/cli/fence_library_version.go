@@ -91,9 +91,13 @@ func compareFenceLibraryVersion(libPath, nocklockVersion string) *fenceLibraryVe
 	default:
 		found = "is version " + libVersion
 	}
+	own := "is version " + nocklockVersion
+	if nocklockVersion == "" {
+		own = "carries no version"
+	}
 	return &fenceLibraryVersionError{
-		problem: fmt.Sprintf("filesystem fence library %s %s, but this nocklock is version %s; replace it with the libfence_fs.so that came with this nocklock",
-			libPath, found, nocklockVersion),
+		problem: fmt.Sprintf("filesystem fence library %s %s, but this nocklock %s; replace it with the libfence_fs.so that came with this nocklock",
+			libPath, found, own),
 		refuse: releaseVersionPattern.MatchString(nocklockVersion),
 	}
 }

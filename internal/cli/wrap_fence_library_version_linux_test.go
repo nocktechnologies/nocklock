@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -30,11 +29,12 @@ func TestWrapRefusesFenceLibraryOfAnotherVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, source, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("resolve test source path")
+	// The working folder of a test is its package folder; runtime.Caller gives
+	// no real path under go test -trimpath.
+	moduleRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
 	}
-	moduleRoot := filepath.Clean(filepath.Join(filepath.Dir(source), "..", ".."))
 	buildDir, err := os.MkdirTemp(trustedHome, ".nocklock-libversion-")
 	if err != nil {
 		t.Fatal(err)
