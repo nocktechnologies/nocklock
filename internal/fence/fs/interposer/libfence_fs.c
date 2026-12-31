@@ -78,8 +78,9 @@ typedef struct {
 #ifndef NOCKLOCK_VERSION
 #define NOCKLOCK_VERSION ""
 #endif
-__attribute__((used))
-static const char g_version_marker[] = "NOCKLOCK_FENCE_FS_VERSION=" NOCKLOCK_VERSION;
+/* Exported: a linker that drops unused sections still keeps an exported name. */
+__attribute__((used, visibility("default")))
+const char nocklock_fence_fs_version[] = "NOCKLOCK_FENCE_FS_VERSION=" NOCKLOCK_VERSION;
 
 static fence_config_t g_config;
 static pthread_once_t g_init_once = PTHREAD_ONCE_INIT;

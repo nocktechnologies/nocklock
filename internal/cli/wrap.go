@@ -575,7 +575,7 @@ var wrapCmd = &cobra.Command{
 							cmd.SilenceUsage = true
 							return verr
 						}
-						fmt.Fprintln(os.Stderr, "NockLock: warning: "+verr.problem)
+						fmt.Fprintln(cmd.ErrOrStderr(), "NockLock: warning: "+verr.problem)
 						logEvent(logging.EventFilePassed, "filesystem", verr.problem, false)
 					}
 

@@ -11,7 +11,7 @@ import (
 )
 
 // fenceLibraryVersionMarker precedes the version text that libfence_fs.c
-// carries (g_version_marker); a NUL ends it.
+// carries (nocklock_fence_fs_version); a NUL ends it.
 const fenceLibraryVersionMarker = "NOCKLOCK_FENCE_FS_VERSION="
 
 // fenceLibraryReadLimit bounds how much of the library file is searched for
