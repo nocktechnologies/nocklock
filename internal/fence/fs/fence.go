@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -11,6 +12,10 @@ import (
 	"runtime"
 	"sync"
 	"sync/atomic"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // IsSupported returns true when the shipped CLI can enforce its filesystem
@@ -67,6 +72,19 @@ type Fence struct {
 	LibPath    string // Path to compiled libfence_fs.so
 	listener   net.Listener
 	handler    atomic.Pointer[ReportHandler]
+	reportsCut atomic.Bool
+}
+
+// drainLimit bounds how long Listen keeps reading reports after its context is
+// cancelled. A drain normally ends as soon as the queue is empty. It reaches the
+// limit when a process that outlives the child keeps reporting or holds a
+// connection open, or when more reports wait than the log can write in that time.
+const drainLimit = 5 * time.Second
+
+// ReportsCut tells whether Listen stopped before it had read every report, so
+// the log may miss a denied access. It is final once the Listen channel closes.
+func (f *Fence) ReportsCut() bool {
+	return f.reportsCut.Load()
 }
 
 // ReportHandler handles one denied-access report synchronously. While it runs,
@@ -129,8 +147,10 @@ func (f *Fence) EnvVars() []string {
 }
 
 // Listen reads fence events from the Unix domain socket in background goroutines.
-// It returns a channel that receives parsed FenceEvent values. The channel is
-// closed when the provided context is cancelled or the listener is closed.
+// It returns a channel that receives parsed FenceEvent values. When the provided
+// context is cancelled, reports the socket already holds are still delivered (the
+// child does not wait for them, so it may have exited first), for at most
+// drainLimit; then the channel is closed. Closing the listener also ends it.
 // A sync.WaitGroup ensures all connection handlers finish before the channel
 // is closed, preventing send-on-closed-channel panics.
 func (f *Fence) Listen(ctx context.Context) <-chan FenceEvent {
@@ -143,40 +163,113 @@ func (f *Fence) listen(ctx context.Context, capture func(net.Conn) connectionPee
 	ch := make(chan FenceEvent, 64)
 	var wg sync.WaitGroup
 
-	// Close listener when context is done.
+	// drain ends drainLimit after ctx does.
+	drain, endDrain := context.WithCancel(context.Background())
 	go func() {
 		<-ctx.Done()
-		f.listener.Close()
+		time.AfterFunc(drainLimit, endDrain)
+		// Wake a blocked Accept; the accept loop then empties the queue.
+		if l, ok := f.listener.(interface{ SetDeadline(time.Time) error }); ok {
+			_ = l.SetDeadline(time.Now())
+		}
 	}()
 
 	// Accept connections and handle each in a separate goroutine.
 	go func() {
 		defer func() {
+			f.listener.Close()
 			wg.Wait()
+			if drain.Err() != nil {
+				f.reportsCut.Store(true)
+			}
+			endDrain()
 			close(ch)
 		}()
-		for {
-			conn, err := f.listener.Accept()
-			if err != nil {
-				// Listener was closed (context cancelled or Close called).
-				return
-			}
+		serve := func(conn net.Conn) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
 				peer := capture(conn)
-				f.handleConn(ctx, conn, ch, peer)
+				f.handleConn(drain, conn, ch, peer)
 			}()
+		}
+		for {
+			conn, err := f.listener.Accept()
+			if err == nil {
+				serve(conn)
+				continue
+			}
+			if errors.Is(err, os.ErrDeadlineExceeded) {
+				break // Context cancelled: empty the queue below.
+			}
+			if !errors.Is(err, net.ErrClosed) {
+				f.reportsCut.Store(true)
+			}
+			return
+		}
+		for drain.Err() == nil {
+			waiting, err := connectionWaiting(f.listener)
+			if err != nil {
+				f.reportsCut.Store(true)
+				return
+			}
+			if !waiting {
+				return
+			}
+			conn, err := acceptWaiting(f.listener)
+			if err != nil {
+				f.reportsCut.Store(true)
+				return
+			}
+			serve(conn)
 		}
 	}()
 
 	return ch
 }
 
+// connectionWaiting tells, without blocking, whether the listener's accept queue
+// holds a connection. An error means that it could not look.
+func connectionWaiting(l net.Listener) (bool, error) {
+	sc, ok := l.(syscall.Conn)
+	if !ok {
+		return false, fmt.Errorf("listener %T has no file descriptor to poll", l)
+	}
+	raw, err := sc.SyscallConn()
+	if err != nil {
+		return false, err
+	}
+	ready := 0
+	var pollErr error
+	err = raw.Control(func(fd uintptr) {
+		for {
+			ready, pollErr = unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, 0)
+			if pollErr != unix.EINTR {
+				return
+			}
+		}
+	})
+	if err == nil {
+		err = pollErr
+	}
+	return ready > 0, err
+}
+
+// acceptWaiting accepts one connection that connectionWaiting has seen. The
+// deadline that woke the accept loop has passed, so it needs a new one.
+func acceptWaiting(l net.Listener) (net.Conn, error) {
+	if d, ok := l.(interface{ SetDeadline(time.Time) error }); ok {
+		_ = d.SetDeadline(time.Now().Add(drainLimit))
+	}
+	return l.Accept()
+}
+
 // handleConn reads newline-delimited JSON events from a single connection
-// and sends parsed events to the channel.
+// and sends parsed events to the channel until the connection ends or ctx is done.
 func (f *Fence) handleConn(ctx context.Context, conn net.Conn, ch chan<- FenceEvent, peer connectionPeer) {
 	defer conn.Close()
+	// Wake a blocked read, or an ack write to a peer that never reads, when ctx is done.
+	defer context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })()
 	scanner := bufio.NewScanner(conn)
 	scanner.Buffer(make([]byte, 4096), 16*1024)
 	for scanner.Scan() {
