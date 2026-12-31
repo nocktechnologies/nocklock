@@ -504,7 +504,7 @@ func TestLookbackPrunedTripExpiresWithinWindow(t *testing.T) {
 			break
 		}
 		if status != http.StatusForbidden || sent.After(expiry.Add(100*time.Millisecond)) {
-			t.Fatalf("CONNECT sent %v after the window ended = %d, want 200", sent.Sub(expiry), status)
+			t.Fatalf("CONNECT sent %v from the end of the window = %d, want 403 before it and 200 after it", sent.Sub(expiry), status)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
