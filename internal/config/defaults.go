@@ -90,6 +90,9 @@ func DefaultConfig() Config {
 }
 
 // DefaultTOML returns the default config as a TOML string for writing to disk.
+// Its filesystem.allow has two entries that DefaultConfig does not have,
+// /etc/gitconfig and /etc/ssl/openssl.cnf: DefaultConfig also applies to
+// existing configs without filesystem.allow, which must not widen unreviewed.
 func DefaultTOML() string {
 	return `[project]
 name = ""
@@ -116,6 +119,9 @@ allow = [
     "/etc/ssl/certs/",
     "/etc/pki/tls/certs/",
     "/etc/pki/ca-trust/extracted/",
+    # git and node stop when they may not open these, even if git's does not exist.
+    "/etc/gitconfig",
+    "/etc/ssl/openssl.cnf",
 ]
 # Linux: these paths are read-write; allow stays read-only. macOS: with confine_home_reads
 # on, they are read grants, and write grants only inside the home's Library/Caches.

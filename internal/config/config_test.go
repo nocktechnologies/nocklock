@@ -785,8 +785,11 @@ func TestDefaultTOMLMatchesDefaultConfig(t *testing.T) {
 		t.Fatalf("DefaultTOML cannot be loaded: %v", err)
 	}
 	expected := DefaultConfig()
+	// Exactly these two entries are only in the text init writes, not in the
+	// run-time default (docs/reference/cli.md, "Compatibility promise").
+	expected.Filesystem.Allow = append(expected.Filesystem.Allow, "/etc/gitconfig", "/etc/ssl/openssl.cnf")
 	if !reflect.DeepEqual(*parsed, expected) {
-		t.Error("DefaultTOML() does not produce the same config as DefaultConfig()")
+		t.Error("DefaultTOML() does not produce DefaultConfig() plus /etc/gitconfig and /etc/ssl/openssl.cnf")
 	}
 }
 
