@@ -15,7 +15,7 @@ import (
 // through wrap under all six runtime presets, in a home folder whose project and
 // nocklock binary sit below no allowed folder. (The name matches the CI job that
 // has a built binary.) A file in the home folder stays denied, and so does a
-// file in /etc that the preset does not name, with the interposer asked for and with
+// file in /etc that the preset does not name, with the interposer loaded and with
 // Landlock alone (env -u LD_PRELOAD). A denied read is judged by its exit code, the
 // missing content and an error of cat that names the file, not by the reason in
 // it: one cat says "Permission denied", another "No such file or directory".
@@ -54,6 +54,9 @@ func TestWrapOwnConfigPresetsStartCommands(t *testing.T) {
 		t.Fatalf("write %s: %v", private, err)
 	}
 	const unnamedEtc = "/etc/hostname"
+	if _, err := os.Stat(unnamedEtc); err != nil {
+		t.Skipf("no file to be refused in /etc: %v", err)
+	}
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_STATE_HOME", state)
 	t.Setenv("LC_ALL", "C")
@@ -122,6 +125,7 @@ func TestWrapOwnConfigPresetsStartCommands(t *testing.T) {
 				args []string
 			}{
 				{"ECHO_OK", []string{"/bin/echo", "ECHO_OK"}},
+				{"", []string{"env", "-u", "LD_PRELOAD", "/usr/bin/test", "-e", private}},
 				{"SHELL_OK", []string{"/bin/sh", "-c", "echo SHELL_OK"}},
 				{"# branch.oid (initial)", []string{"git", "status", "--porcelain=v2", "--branch"}},
 				{"root:", []string{"cat", "/etc/passwd"}},
@@ -137,6 +141,10 @@ func TestWrapOwnConfigPresetsStartCommands(t *testing.T) {
 				if stdout, stderr, err := run(append(slices.Clone(wrap), a.args...)...); err != nil || !strings.Contains(stdout, a.want) || strings.Contains(stderr, "cannot be preloaded") {
 					t.Errorf("%v: want %q, got %v\n%s%s", a.args, a.want, err, stdout, stderr)
 				}
+			}
+			// Landlock does not hide that a file exists (the env -u case above), so this refusal is the interposer's.
+			if stdout, stderr, err := run(append(slices.Clone(wrap), "/usr/bin/test", "-e", private)...); err == nil {
+				t.Errorf("test -e %s: want it refused, the interposer is not loaded\n%s%s", private, stdout, stderr)
 			}
 			denied := []string{private}
 			if !tc.allEtc {
