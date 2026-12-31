@@ -72,6 +72,7 @@ func TestWrapOwnConfigPresetsStartCommands(t *testing.T) {
 	})
 	command := func(dir, name string, args ...string) (stdout, stderr string, err error) {
 		var outBuf, errBuf strings.Builder
+		// No timeout of its own: the limit of go test is what bounds these commands.
 		cmd := exec.Command(name, args...)
 		cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = dir, env, &outBuf, &errBuf
 		err = cmd.Run()

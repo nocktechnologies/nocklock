@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"errors"
 	"net"
 	"os"
 	"os/exec"
@@ -74,23 +75,29 @@ func TestWrapOwnConfigPresetRecordsReportsCut(t *testing.T) {
 			}
 			t.Setenv("XDG_STATE_HOME", state)
 			writeTestConfig(t, repo, "[filesystem]\nroot = \".\"\nlinux_enforcement = \"off\"\n\n[network]\nallow_all = true\n\n[syscall]\nenforcement = \"off\"\n")
+			named := false
 			run := func(args ...string) string {
 				t.Helper()
 				cmd := exec.Command(bin, args...)
 				cmd.Dir = repo
 				out, err := cmd.CombinedOutput()
+				// Read before a failed run ends the test, so the cleanup ends the helper on every way out.
+				if m := regexp.MustCompile(`HOLDER_PID=(\d+)`).FindSubmatch(out); m != nil {
+					named = true
+					pid, _ := strconv.Atoi(string(m[1]))
+					t.Cleanup(func() {
+						if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+							t.Errorf("end the process that held the connection: %v", err)
+						}
+					})
+				}
 				if err != nil {
 					t.Fatalf("nocklock %v: %v\n%s", args, err, out)
 				}
 				return string(out)
 			}
 			out := run(append([]string{"wrap", "--"}, tc.child...)...)
-			if m := regexp.MustCompile(`HOLDER_PID=(\d+)`).FindStringSubmatch(out); m != nil {
-				pid, _ := strconv.Atoi(m[1])
-				if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
-					t.Errorf("end the process that held the connection: %v", err)
-				}
-			} else if tc.cut {
+			if tc.cut && !named {
 				t.Errorf("the child did not name the process that held the connection:\n%s", out)
 			}
 			if got := strings.Contains(out, "the record may be incomplete"); got != tc.cut {
