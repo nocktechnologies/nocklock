@@ -19,9 +19,9 @@ import (
 // nocklock binary sit below no allowed folder. (The name matches the CI job that
 // has a built binary.) A file in the home folder stays denied, and so does a
 // file in /etc that the preset does not name, through the interposer and through
-// Landlock alone (env -u LD_PRELOAD). A denied read is judged by its exit code and
-// the missing content, not by the message: one cat says "Permission denied",
-// another "No such file or directory".
+// Landlock alone (env -u LD_PRELOAD). A denied read is judged by its exit code, the
+// missing content and an error of cat that names the file, not by the reason in
+// it: one cat says "Permission denied", another "No such file or directory".
 func TestWrapOwnConfigPresetsStartCommands(t *testing.T) {
 	requirePresetUnprivileged(t)
 	bin := nocklockBinary(t)
@@ -157,10 +157,10 @@ func TestWrapOwnConfigPresetsStartCommands(t *testing.T) {
 			}
 			for _, path := range denied {
 				for _, read := range [][]string{{"cat", path}, {"env", "-u", "LD_PRELOAD", "cat", path}} {
-					// cat's own words, so that a program which never started does not count as a refusal.
-					refusal := "cat: " + path + ": Permission denied"
+					// cat names the file it could not read, so cat did start. The reason after it differs between cats.
+					catError := "cat: " + path + ": "
 					// stdout only: the banners on stderr may hold the host name.
-					if stdout, stderr, err := run(append(slices.Clone(wrap), read...)...); err == nil || !strings.Contains(stderr, refusal) || strings.Contains(stdout, content[path]) {
+					if stdout, stderr, err := run(append(slices.Clone(wrap), read...)...); err == nil || !strings.Contains(stderr, catError) || strings.Contains(stdout, content[path]) {
 						t.Errorf("%v: want the read denied, got %v\n%s%s", read, err, stdout, stderr)
 					}
 				}
