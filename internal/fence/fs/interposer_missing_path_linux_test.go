@@ -32,6 +32,12 @@ int main(int argc, char **argv) {
         int d = open(".", O_RDONLY | O_DIRECTORY);
         rc = openat(d, p, O_RDONLY);
     }
+    else if (!strcmp(op, "opendirectory")) rc = open(p, O_RDONLY | O_DIRECTORY);
+    else if (!strcmp(op, "opendirectory64")) rc = open64(p, O_RDONLY | O_DIRECTORY);
+    else if (!strcmp(op, "opendirectoryat")) rc = openat(AT_FDCWD, p, O_RDONLY | O_DIRECTORY);
+    else if (!strcmp(op, "opendirectoryat64")) rc = openat64(AT_FDCWD, p, O_RDONLY | O_DIRECTORY);
+    else if (!strcmp(op, "tmpfile")) rc = open(p, O_RDWR | O_TMPFILE, 0600);
+    else if (!strcmp(op, "tmpfile-readonly")) rc = open(p, O_RDONLY | O_TMPFILE, 0600);
     else if (!strcmp(op, "fopen")) rc = fopen(p, "r") ? 0 : -1;
     else if (!strcmp(op, "access")) rc = access(p, F_OK);
     else if (!strcmp(op, "readlink")) rc = (int)readlink(p, buf, sizeof(buf));
@@ -58,7 +64,7 @@ func TestInterposerMissingParent(t *testing.T) {
 	root := filepath.Join(h.dir, "project")
 	readOnly := filepath.Join(h.dir, "readonly")
 	outside := filepath.Join(h.dir, "outside")
-	for _, dir := range []string{root, readOnly, outside, filepath.Join(root, "denied")} {
+	for _, dir := range []string{root, readOnly, outside, filepath.Join(root, "denied"), filepath.Join(readOnly, "dir")} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -99,6 +105,16 @@ func TestInterposerMissingParent(t *testing.T) {
 		{"chdir", "no/dir", "ENOENT"},
 		{"mkdir", "no/dir", "ENOENT"},
 		{"open", filepath.Join(readOnly, "no", "file"), "ENOENT"},
+		// O_TMPFILE contains the O_DIRECTORY bit; a directory read is no write.
+		{"opendirectory", filepath.Join(readOnly, "dir"), "ok"},
+		{"opendirectory64", filepath.Join(readOnly, "dir"), "ok"},
+		{"opendirectoryat", filepath.Join(readOnly, "dir"), "ok"},
+		{"opendirectoryat64", filepath.Join(readOnly, "dir"), "ok"},
+		{"opendirectory", filepath.Join(readOnly, "no", "dir"), "ENOENT"},
+		{"opendirectory64", filepath.Join(readOnly, "no", "dir"), "ENOENT"},
+		{"opendirectoryat", filepath.Join(readOnly, "no", "dir"), "ENOENT"},
+		{"opendirectoryat64", filepath.Join(readOnly, "no", "dir"), "ENOENT"},
+		{"tmpfile", ".", "ok"},
 		{"mkdir", "made/", "ok"},
 		{"mkdirat", "made-at/", "ok"},
 
@@ -113,6 +129,9 @@ func TestInterposerMissingParent(t *testing.T) {
 		{"open", "denied-missing/no/file", "EACCES"},
 		{"open", ".//denied-missing//no/file", "EACCES"},
 		{"create", filepath.Join(readOnly, "no", "file"), "EACCES"},
+		{"tmpfile", filepath.Join(readOnly, "dir"), "EACCES"},
+		{"tmpfile-readonly", filepath.Join(readOnly, "dir"), "EACCES"},
+		{"opendirectory", outside, "EACCES"},
 		{"mkdir", filepath.Join(outside, "made") + "/", "EACCES"},
 		{"mkdir", "to-outside/made/", "EACCES"},
 	} {

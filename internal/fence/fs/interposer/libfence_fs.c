@@ -347,7 +347,8 @@ static int is_write_open(int flags)
     if ((flags & O_CREAT) || (flags & O_TRUNC) || (flags & O_APPEND))
         return 1;
 #ifdef O_TMPFILE
-    if (flags & O_TMPFILE)
+    /* O_TMPFILE contains O_DIRECTORY, so compare all of its bits. */
+    if ((flags & O_TMPFILE) == O_TMPFILE)
         return 1;
 #endif
     return 0;
