@@ -205,6 +205,32 @@ func TestLoadProfileGoose(t *testing.T) {
 	}
 }
 
+// Every preset but claude-code grants its own paths, the generic
+// config's named system read paths, /etc/gitconfig and /etc/ssl/openssl.cnf,
+// and nothing else. /tmp/ is not in the maps below: it comes first in the
+// generic config's list.
+func TestPresetSystemGrantsMatchDefaultConfig(t *testing.T) {
+	for name, own := range map[string][]string{
+		"codex":      {"~/.codex/", "~/.cache/"},
+		"gemini-cli": {"~/.gemini/"},
+		"aider":      {"~/.aider/"},
+		"opencode":   {"~/.config/opencode/", "~/.cache/opencode/"},
+		"goose":      {"~/.config/goose/", "~/.local/share/goose/", "~/.local/state/goose/"},
+	} {
+		cfg, err := LoadProfile(name)
+		if err != nil {
+			t.Fatalf("LoadProfile(%s): %v", name, err)
+		}
+		want := append(append(own, DefaultConfig().Filesystem.Allow...), "/etc/gitconfig", "/etc/ssl/openssl.cnf")
+		if !reflect.DeepEqual(cfg.Filesystem.Allow, want) {
+			t.Errorf("%s filesystem.allow = %v, want %v", name, cfg.Filesystem.Allow, want)
+		}
+		if len(cfg.Filesystem.AllowRW) != 0 {
+			t.Errorf("%s filesystem.allow_rw = %v, want none", name, cfg.Filesystem.AllowRW)
+		}
+	}
+}
+
 func TestLoadProfilesValidateEmbeddedPresets(t *testing.T) {
 	wantNetwork := map[string][]string{
 		"aider":       {"api.anthropic.com", "api.openai.com"},
@@ -759,8 +785,11 @@ func TestDefaultTOMLMatchesDefaultConfig(t *testing.T) {
 		t.Fatalf("DefaultTOML cannot be loaded: %v", err)
 	}
 	expected := DefaultConfig()
+	// Exactly these two entries are only in the text init writes, not in the
+	// run-time default (docs/reference/cli.md, "Compatibility promise").
+	expected.Filesystem.Allow = append(expected.Filesystem.Allow, "/etc/gitconfig", "/etc/ssl/openssl.cnf")
 	if !reflect.DeepEqual(*parsed, expected) {
-		t.Error("DefaultTOML() does not produce the same config as DefaultConfig()")
+		t.Error("DefaultTOML() does not produce DefaultConfig() plus /etc/gitconfig and /etc/ssl/openssl.cnf")
 	}
 }
 
