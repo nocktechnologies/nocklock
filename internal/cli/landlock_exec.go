@@ -2,8 +2,11 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -51,6 +54,8 @@ var landlockExecCmd = &cobra.Command{
 		// restrict_self and execve run on the same task. No UnlockOSThread: execve
 		// replaces the process image, so the locked thread is never returned.
 		runtime.LockOSThread()
+		// The user ran wrap, not this shim, so its usage text would only confuse.
+		cmd.SilenceUsage = true
 
 		if len(args) > 0 && args[0] == "--" {
 			args = args[1:]
@@ -62,11 +67,13 @@ var landlockExecCmd = &cobra.Command{
 		// Stage 1: Landlock (filesystem). Optional — the shim is also used when
 		// only the syscall fence is active, so an absent rules env means "no FS
 		// fence", not an error.
+		var granted []landlock.PathRule
 		if raw := os.Getenv(landlockRulesEnv); raw != "" {
 			spec, err := landlock.UnmarshalSpec(raw)
 			if err != nil {
 				return fmt.Errorf("invalid Landlock rules: %w", err)
 			}
+			granted = spec.Paths
 			if err := landlock.Apply(spec); err != nil {
 				return fmt.Errorf("failed to apply Landlock rules: %w", err)
 			}
@@ -92,8 +99,49 @@ var landlockExecCmd = &cobra.Command{
 		// the userspace interposer (see allowSelfProcFS).
 		childEnv := removeEnvVars(os.Environ(), landlockRulesEnv, syscallPolicyEnv)
 		childEnv = allowSelfProcFS(childEnv)
-		return landlock.Exec(args, childEnv)
+		return explainExecFailure(args[0], landlock.Exec(args, childEnv), granted)
 	},
+}
+
+// explainExecFailure names the program execve refused and, when the Landlock
+// rules do not cover it, the filesystem.allow entry that would. The common case
+// is an agent installed under the home folder, such as a ~/.local/bin symlink
+// into ~/.local/share. Landlock checks the file a symlink leads to, not the
+// link, so only the resolved path matters. granted is empty when no Landlock
+// rules were applied.
+func explainExecFailure(program string, err error, granted []landlock.PathRule) error {
+	if err == nil {
+		return nil
+	}
+	if len(granted) == 0 || !errors.Is(err, fs.ErrPermission) {
+		return fmt.Errorf("cannot start %s: %w", program, err)
+	}
+	// Landlock does not restrict symlink lookups, so this works inside the fence.
+	target, resolveErr := filepath.EvalSymlinks(program)
+	if resolveErr != nil {
+		return fmt.Errorf("cannot start %s: %w", program, err)
+	}
+	for _, rule := range granted {
+		if rule.Rights&landlock.RightExecute != 0 && (rule.Path == "/" || lexicalPathIsWithinDir(target, rule.Path)) {
+			return fmt.Errorf("cannot start %s: %w. The filesystem fence allows this file; if it is a script, filesystem.allow must also cover the program named on its first line (#!)", program, err)
+		}
+	}
+	if target != program {
+		program += " (a link to " + target + ")"
+	}
+	return fmt.Errorf("cannot start %s: %w. The filesystem fence does not allow that file.\nfix: to let the agent read and run it, add %q to filesystem.allow in .nock/config.toml, then run wrap again. An entry you add there does not widen a --profile preset", program, err, allowEntryFor(target))
+}
+
+// allowEntryFor returns the filesystem.allow entry to suggest for a program: its
+// folder, so that an update which renames the file still runs, or only the file
+// when the folder holds the user's home and would expose everything in it.
+func allowEntryFor(target string) string {
+	dir := filepath.Dir(target)
+	home, err := os.UserHomeDir()
+	if dir == "/" || err != nil || pathIsWithinDir(home, dir) {
+		return target
+	}
+	return dir + "/"
 }
 
 func ensureLandlockExecPrefix(prefix []string) ([]string, error) {
