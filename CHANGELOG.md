@@ -6,6 +6,7 @@ All notable changes to NockLock will be documented in this file.
 
 ### Fixed
 
+- Linux: `git` and `node` start under the config that plain `nocklock init` writes. `git` stopped with "unable to access '/etc/gitconfig'", even when that file does not exist, and `node` could stop at `/etc/ssl/openssl.cnf`. A new config now lists both files in `filesystem.allow`, read-only. `/etc/gitconfig` becomes readable to the agent: if you keep a token in it, move the token out. Existing configs do not change, and neither does the default of a config without `filesystem.allow`: to run `git` and `node` there, add both paths to `filesystem.allow` in `.nock/config.toml`. If the file has no `allow` line, adding one replaces the default list, so copy the full list from a new config.
 - Docs: the setup guide and the Linux packaging design no longer say that the Landlock ABI 9 rules still need real-kernel validation. Tagged releases since v0.17.1 publish a signed kernel receipt for them; the guide now names what it covers and what it does not.
 - macOS: a wrapped command that touches nothing forbidden now ends with "NockLock: this run recorded no blocked file or site." The open of `/dev/dtracehelper` that macOS makes when a program starts stays blocked and is no longer recorded: the Seatbelt profile denies every write operation on that device with `no-log` when the root write rules or the hardened rules are active. Before, every such run reported 1 blocked file access.
 

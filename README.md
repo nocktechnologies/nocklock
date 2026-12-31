@@ -70,7 +70,10 @@ On Linux, the generic config (`nocklock init` without a preset) grants read-only
 `nsswitch.conf`, `hosts`, and `resolv.conf` (name resolution), `localtime`
 (timezone), and public CA trust in the Debian/Alpine (`/etc/ssl/certs/`)
 and RHEL/Fedora (`/etc/pki/tls/certs/`, `/etc/pki/ca-trust/extracted/`)
-layouts. They do not grant all of
+layouts. It also grants `/etc/gitconfig` and `/etc/ssl/openssl.cnf`, which `git`
+and `node` need to start, so do not keep a token in `/etc/gitconfig`. A config
+written by v1.2.0 or earlier lacks these two: add them to `filesystem.allow`.
+These grants do not cover all of
 `/etc/`: files such as `/etc/environment` and TLS private keys stay outside
 the default allowlist. Loader configuration (`ld.so.conf*`), CA maintenance
 configuration, and alternatives directories are not needed by these runtime
