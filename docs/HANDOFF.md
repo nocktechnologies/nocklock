@@ -6,7 +6,9 @@ No internal host names, personal names or absolute home paths: `scripts/check-pu
 
 ## What changed
 
-- 2026-12-31: `refuse_unresolved` in `internal/fence/fs/interposer/libfence_fs.c` answers `ENOENT`, without an event, for a missing parent folder at a place the policy allows; every other unresolved path keeps `EACCES` and its event. Git needs this to create `.git` and its object folders. `chmod`, `chown`, `truncate` and `utimensat` keep `EACCES` for a missing parent. Still open: with the generic config Git stops at `/etc/gitconfig`, which that config does not allow.
+- 2026-12-31: the `codex`, `gemini-cli`, `aider`, `opencode` and `goose` presets grant the default config's named read-only system paths, plus `/etc/gitconfig` and `/etc/ssl/openssl.cnf`. `TestPresetSystemGrantsMatchDefaultConfig` pins the exact list. `TestWrapOwnConfigPresetsStartCommands` runs all six presets through `wrap` with the project and the binary below no allowed folder; it needs a built binary (`NOCKLOCK_TEST_BIN`) with `libfence_fs.so` beside it.
+
+- 2026-12-31: `refuse_unresolved` in `internal/fence/fs/interposer/libfence_fs.c` answers `ENOENT`, without an event, for a missing parent folder at a place the policy allows; every other unresolved path keeps `EACCES` and its event. Git needs this to create `.git` and its object folders. `chmod`, `chown`, `truncate` and `utimensat` keep `EACCES` for a missing parent.
 
 - 2026-12-28: `docs/setup.md` and `docs/design/linux-packaging.md` now describe the signed Landlock ABI 9 kernel receipt instead of calling the rules unvalidated. The other pages already said so.
 
@@ -158,5 +160,5 @@ No internal host names, personal names or absolute home paths: `scripts/check-pu
 ## Still open
 
 - The opencode and goose own config directories are read only, like the claude-code and codex login stores. A missing `allow_rw` path fails Landlock setup while a missing `allow` path is skipped, so moving them to `allow_rw` would refuse startup for users without every listed directory.
-- The codex and gemini-cli presets grant no system paths, so on Linux the wrapped child cannot exec `/bin/sh` or a dynamic loader.
+- On Linux, a config without `filesystem.allow` gets the run-time default (`Load` starts from `DefaultConfig`), which grants neither `/etc/gitconfig` nor `/etc/ssl/openssl.cnf`: `git` stops, and a `node` that reads that file can stop too. `docs/reference/cli.md` puts config-key defaults under the compatibility promise. Plain `init` and the presets write both files.
 - `docs/REPO-MAP.md` states the commit its paths were verified at; restamp it whenever you touch it.
