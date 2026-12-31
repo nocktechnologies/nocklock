@@ -59,7 +59,7 @@ nocklock init --runtime claude-code   # choose your agent
 nocklock wrap -- claude
 ```
 
-Choose a runtime preset with `nocklock init --runtime <name>` (`claude-code`, `codex`, `aider`, `gemini-cli`, `opencode`, `goose`; list them with `nocklock wrap --profile list`). `init` never overwrites an existing `.nock/config.toml`. For an existing project, run `nocklock init --runtime <name> --diff`, review the changes, and edit the config. Use plain `nocklock init` for a generic command that needs no provider credentials.
+Choose a runtime preset with `nocklock init --runtime <name>` (`claude-code`, `codex`, `aider`, `gemini-cli`, `opencode`, `goose`; list them with `nocklock wrap --profile list`). `init` never overwrites an existing `.nock/config.toml`. For an existing project, run `nocklock init --runtime <name> --diff`, review the changes, and edit the config. On Linux, a `codex`, `gemini-cli` or `aider` config from v1.2.0 or earlier needs this: it grants no system folder, so `wrap` stops with "permission denied". Use plain `nocklock init` for a generic command that needs no provider credentials.
 
 `nocklock wrap --dry-run` validates the config without starting any fence or command. `nocklock validate [path]` prints the effective policy.
 
