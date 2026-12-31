@@ -6,6 +6,7 @@ All notable changes to NockLock will be documented in this file.
 
 ### Fixed
 
+- Linux: `git init`, `git add` and `git commit` work in a wrapped project whose config allows Git's system config, as the `claude-code` preset does. The fence library answered "Permission denied" for a path inside the project whose folder did not exist yet; it now answers "No such file or directory", as Linux does, and records no `file_blocked` row for it, because nothing was blocked. `mkdir` also accepts a new folder name with a slash at the end. Every path the config does not allow is still refused with "Permission denied" and recorded. With the generic config, Git still stops at `/etc/gitconfig` until you add that path to `filesystem.allow`.
 - Docs: the setup guide and the Linux packaging design no longer say that the Landlock ABI 9 rules still need real-kernel validation. Tagged releases since v0.17.1 publish a signed kernel receipt for them; the guide now names what it covers and what it does not.
 - macOS: a wrapped command that touches nothing forbidden now ends with "NockLock: this run recorded no blocked file or site." The open of `/dev/dtracehelper` that macOS makes when a program starts stays blocked and is no longer recorded: the Seatbelt profile denies every write operation on that device with `no-log` when the root write rules or the hardened rules are active. Before, every such run reported 1 blocked file access.
 

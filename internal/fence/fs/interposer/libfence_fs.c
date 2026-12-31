@@ -9,7 +9,8 @@
  * on the first intercepted call (lazy init, thread-safe via pthread_once).
  *
  * Blocked mutating/open calls set errno = EACCES and return -1 (or NULL for
- * fopen/realpath). Blocked stat-family calls return ENOENT so restricted paths
+ * fopen/realpath). A path that is missing inside the fence gives ENOENT, as
+ * without the fence (see refuse_unresolved). Blocked stat-family calls return ENOENT so restricted paths
  * cannot be enumerated by existence probes.
  * Events are reported as newline-delimited JSON over a Unix domain socket.
  */
@@ -604,6 +605,125 @@ static int check_metadata_path(const char *resolved,
     return 0;
 }
 
+/*
+ * missing_inside_fence reports whether pathname, whose parent directory could
+ * not be resolved, simply does not exist at a place the policy allows for this
+ * operation. It never touches the target: the answer only selects the errno.
+ *
+ * It resolves the deepest existing ancestor and applies check_path to that
+ * ancestor plus the missing names. Every doubtful case returns 0, so the caller
+ * keeps refusing: an error other than ENOENT, a dangling symlink on the way (its
+ * target may be outside the fence), and "." or ".." among the missing names.
+ */
+static int missing_inside_fence(int dirfd, const char *pathname, int is_write)
+{
+    char full[PATH_MAX];
+    char prefix[PATH_MAX];
+    char joined[PATH_MAX];
+    char base[PATH_MAX];
+    int n;
+
+    if (!real_realpath || !real_readlink || pathname[0] == '\0')
+        return 0;
+
+    if (pathname[0] == '/') {
+        n = snprintf(full, sizeof(full), "%s", pathname);
+    } else {
+        if (dirfd == AT_FDCWD) {
+            if (getcwd(base, sizeof(base)) == NULL)
+                return 0;
+        } else if (resolve_fd_path(dirfd, base) != 0) {
+            return 0;
+        }
+        n = snprintf(full, sizeof(full), "%s/%s", base, pathname);
+    }
+    if (n < 0 || (size_t)n >= sizeof(full) || full[0] != '/')
+        return 0;
+
+    /* Shorten prefix one name at a time until it exists. */
+    memcpy(prefix, full, (size_t)n + 1);
+    size_t cut = (size_t)n;
+    while (real_realpath(prefix, joined) == NULL) {
+        if (errno != ENOENT)
+            return 0;
+        while (cut > 1 && prefix[cut - 1] == '/')
+            cut--;
+        while (cut > 1 && prefix[cut - 1] != '/')
+            cut--;
+        prefix[cut] = '\0';
+    }
+
+    /* Append the missing names to the canonical ancestor. */
+    size_t len = strcmp(joined, "/") == 0 ? 0 : strlen(joined);
+    const char *name = full + cut;
+    int first = 1;
+    for (;;) {
+        while (*name == '/')
+            name++;
+        size_t nlen = strcspn(name, "/");
+        if (nlen == 0)
+            break;
+        if (name[0] == '.' && (nlen == 1 || (nlen == 2 && name[1] == '.')))
+            return 0;
+        if (len + 1 + nlen >= sizeof(joined))
+            return 0;
+        joined[len++] = '/';
+        memcpy(joined + len, name, nlen);
+        len += nlen;
+        joined[len] = '\0';
+        name += nlen;
+        if (first) {
+            /* readlink succeeds on a dangling symlink and fails with EINVAL on
+             * anything else that exists; only ENOENT means nothing is there. */
+            char target[1];
+            if (real_readlink(joined, target, sizeof(target)) >= 0 || errno != ENOENT)
+                return 0;
+            first = 0;
+        }
+    }
+    if (first)
+        return 0;
+
+    char reason[512];
+    return check_path(joined, is_write, reason, sizeof(reason)) == 0;
+}
+
+/*
+ * refuse_unresolved finishes a call whose path could not be resolved. A path
+ * that is missing inside the fence gets ENOENT, as the kernel would answer, and
+ * no event, because nothing was blocked. Programs rely on it: Git creates
+ * .git/objects/xx only after open says ENOENT. Anything else is reported and
+ * refused with EACCES. Always returns -1.
+ */
+static int refuse_unresolved(int dirfd, const char *pathname, int is_write,
+                             const char *operation)
+{
+    if (missing_inside_fence(dirfd, pathname, is_write)) {
+        errno = ENOENT;
+        return -1;
+    }
+    report_blocked(pathname, operation, "path resolution failed");
+    errno = EACCES;
+    return -1;
+}
+
+/*
+ * without_trailing_slash returns path, or a copy in buf without its trailing
+ * slashes. mkdir accepts "new/" for a directory that does not exist yet, while
+ * resolve_path would take "new" for a missing parent.
+ */
+static const char *without_trailing_slash(const char *path, char *buf)
+{
+    size_t len = strlen(path);
+    if (len < 2 || path[len - 1] != '/' || len >= PATH_MAX)
+        return path;
+    while (len > 1 && path[len - 1] == '/')
+        len--;
+    memcpy(buf, path, len);
+    buf[len] = '\0';
+    return buf;
+}
+
 /* ------------------------------------------------------------------ */
 /* Initialization                                                      */
 /* ------------------------------------------------------------------ */
@@ -876,9 +996,7 @@ int open(const char *pathname, int flags, ...)
 
     char resolved[PATH_MAX];
     if (resolve_path(pathname, resolved) != 0) {
-        report_blocked(pathname, "open", "path resolution failed");
-        errno = EACCES;
-        return -1;
+        return refuse_unresolved(AT_FDCWD, pathname, is_write_open(flags), "open");
     }
 
     char reason[512];
@@ -917,9 +1035,7 @@ int openat(int dirfd, const char *pathname, int flags, ...)
 
     char resolved[PATH_MAX];
     if (resolve_openat_path(dirfd, pathname, resolved) != 0) {
-        report_blocked(pathname, "openat", "path resolution failed");
-        errno = EACCES;
-        return -1;
+        return refuse_unresolved(dirfd, pathname, is_write_open(flags), "openat");
     }
 
     char reason[512];
@@ -945,8 +1061,7 @@ FILE *fopen(const char *pathname, const char *mode)
 
     char resolved[PATH_MAX];
     if (resolve_path(pathname, resolved) != 0) {
-        report_blocked(pathname, "fopen", "path resolution failed");
-        errno = EACCES;
+        refuse_unresolved(AT_FDCWD, pathname, is_write_fopen(mode), "fopen");
         return NULL;
     }
 
@@ -971,9 +1086,7 @@ int access(const char *pathname, int amode)
 
     char resolved[PATH_MAX];
     if (resolve_path(pathname, resolved) != 0) {
-        report_blocked(pathname, "access", "path resolution failed");
-        errno = EACCES;
-        return -1;
+        return refuse_unresolved(AT_FDCWD, pathname, (amode & W_OK) != 0, "access");
     }
 
     int is_write = (amode & W_OK) ? 1 : 0;
@@ -998,9 +1111,7 @@ int unlink(const char *pathname)
 
     char resolved[PATH_MAX];
     if (resolve_path(pathname, resolved) != 0) {
-        report_blocked(pathname, "unlink", "path resolution failed");
-        errno = EACCES;
-        return -1;
+        return refuse_unresolved(AT_FDCWD, pathname, 1, "unlink");
     }
 
     char reason[512];
@@ -1028,9 +1139,7 @@ int rename(const char *oldpath, const char *newpath)
     char reason[512];
 
     if (resolve_path(oldpath, resolved_old) != 0) {
-        report_blocked(oldpath, "rename", "path resolution failed");
-        errno = EACCES;
-        return -1;
+        return refuse_unresolved(AT_FDCWD, oldpath, 1, "rename");
     }
     if (check_path(resolved_old, 1, reason, sizeof(reason)) != 0) {
         report_blocked(oldpath, "rename", reason);
@@ -1039,9 +1148,7 @@ int rename(const char *oldpath, const char *newpath)
     }
 
     if (resolve_path(newpath, resolved_new) != 0) {
-        report_blocked(newpath, "rename", "path resolution failed");
-        errno = EACCES;
-        return -1;
+        return refuse_unresolved(AT_FDCWD, newpath, 1, "rename");
     }
     if (check_path(resolved_new, 1, reason, sizeof(reason)) != 0) {
         report_blocked(newpath, "rename", reason);
@@ -1062,10 +1169,10 @@ int mkdir(const char *pathname, mode_t mode)
     }
 
     char resolved[PATH_MAX];
-    if (resolve_path(pathname, resolved) != 0) {
-        report_blocked(pathname, "mkdir", "path resolution failed");
-        errno = EACCES;
-        return -1;
+    char trimmed[PATH_MAX];
+    const char *target = without_trailing_slash(pathname, trimmed);
+    if (resolve_path(target, resolved) != 0) {
+        return refuse_unresolved(AT_FDCWD, pathname, 1, "mkdir");
     }
 
     char reason[512];
@@ -1089,9 +1196,7 @@ int rmdir(const char *pathname)
 
     char resolved[PATH_MAX];
     if (resolve_path(pathname, resolved) != 0) {
-        report_blocked(pathname, "rmdir", "path resolution failed");
-        errno = EACCES;
-        return -1;
+        return refuse_unresolved(AT_FDCWD, pathname, 1, "rmdir");
     }
 
     char reason[512];
@@ -1115,9 +1220,7 @@ ssize_t readlink(const char *pathname, char *buf, size_t bufsiz)
 
     char resolved[PATH_MAX];
     if (resolve_path(pathname, resolved) != 0) {
-        report_blocked(pathname, "readlink", "path resolution failed");
-        errno = EACCES;
-        return -1;
+        return refuse_unresolved(AT_FDCWD, pathname, 0, "readlink");
     }
 
     char reason[512];
@@ -1190,9 +1293,7 @@ int open64(const char *pathname, int flags, ...)
 
     char resolved[PATH_MAX];
     if (resolve_path(pathname, resolved) != 0) {
-        report_blocked(pathname, "open64", "path resolution failed");
-        errno = EACCES;
-        return -1;
+        return refuse_unresolved(AT_FDCWD, pathname, is_write_open(flags), "open64");
     }
 
     char reason[512];
@@ -1235,9 +1336,7 @@ int openat64(int dirfd, const char *pathname, int flags, ...)
 
     char resolved[PATH_MAX];
     if (resolve_openat_path(dirfd, pathname, resolved) != 0) {
-        report_blocked(pathname, "openat64", "path resolution failed");
-        errno = EACCES;
-        return -1;
+        return refuse_unresolved(dirfd, pathname, is_write_open(flags), "openat64");
     }
 
     char reason[512];
@@ -1268,8 +1367,7 @@ FILE *fopen64(const char *pathname, const char *mode)
 
     char resolved[PATH_MAX];
     if (resolve_path(pathname, resolved) != 0) {
-        report_blocked(pathname, "fopen64", "path resolution failed");
-        errno = EACCES;
+        refuse_unresolved(AT_FDCWD, pathname, is_write_fopen(mode), "fopen64");
         return NULL;
     }
 
@@ -1303,9 +1401,7 @@ int unlinkat(int dirfd, const char *pathname, int flags)
 
     char resolved[PATH_MAX];
     if (resolve_openat_path(dirfd, pathname, resolved) != 0) {
-        report_blocked(pathname, "unlinkat", "path resolution failed");
-        errno = EACCES;
-        return -1;
+        return refuse_unresolved(dirfd, pathname, 1, "unlinkat");
     }
 
     char reason[512];
@@ -1334,9 +1430,7 @@ int renameat(int olddirfd, const char *oldpath,
     char reason[512];
 
     if (resolve_openat_path(olddirfd, oldpath, resolved_old) != 0) {
-        report_blocked(oldpath, "renameat", "path resolution failed");
-        errno = EACCES;
-        return -1;
+        return refuse_unresolved(olddirfd, oldpath, 1, "renameat");
     }
     if (check_path(resolved_old, 1, reason, sizeof(reason)) != 0) {
         report_blocked(oldpath, "renameat", reason);
@@ -1345,9 +1439,7 @@ int renameat(int olddirfd, const char *oldpath,
     }
 
     if (resolve_openat_path(newdirfd, newpath, resolved_new) != 0) {
-        report_blocked(newpath, "renameat", "path resolution failed");
-        errno = EACCES;
-        return -1;
+        return refuse_unresolved(newdirfd, newpath, 1, "renameat");
     }
     if (check_path(resolved_new, 1, reason, sizeof(reason)) != 0) {
         report_blocked(newpath, "renameat", reason);
@@ -1374,9 +1466,7 @@ int renameat2(int olddirfd, const char *oldpath,
     char reason[512];
 
     if (resolve_openat_path(olddirfd, oldpath, resolved_old) != 0) {
-        report_blocked(oldpath, "renameat2", "path resolution failed");
-        errno = EACCES;
-        return -1;
+        return refuse_unresolved(olddirfd, oldpath, 1, "renameat2");
     }
     if (check_path(resolved_old, 1, reason, sizeof(reason)) != 0) {
         report_blocked(oldpath, "renameat2", reason);
@@ -1385,9 +1475,7 @@ int renameat2(int olddirfd, const char *oldpath,
     }
 
     if (resolve_openat_path(newdirfd, newpath, resolved_new) != 0) {
-        report_blocked(newpath, "renameat2", "path resolution failed");
-        errno = EACCES;
-        return -1;
+        return refuse_unresolved(newdirfd, newpath, 1, "renameat2");
     }
     if (check_path(resolved_new, 1, reason, sizeof(reason)) != 0) {
         report_blocked(newpath, "renameat2", reason);
@@ -1411,10 +1499,10 @@ int mkdirat(int dirfd, const char *pathname, mode_t mode)
     }
 
     char resolved[PATH_MAX];
-    if (resolve_openat_path(dirfd, pathname, resolved) != 0) {
-        report_blocked(pathname, "mkdirat", "path resolution failed");
-        errno = EACCES;
-        return -1;
+    char trimmed[PATH_MAX];
+    const char *target = without_trailing_slash(pathname, trimmed);
+    if (resolve_openat_path(dirfd, target, resolved) != 0) {
+        return refuse_unresolved(dirfd, pathname, 1, "mkdirat");
     }
 
     char reason[512];
@@ -1440,9 +1528,7 @@ int symlinkat(const char *target, int newdirfd, const char *linkpath)
     /* Resolve the linkpath (where the symlink is created), always write. */
     char resolved[PATH_MAX];
     if (resolve_openat_path(newdirfd, linkpath, resolved) != 0) {
-        report_blocked(linkpath, "symlinkat", "path resolution failed");
-        errno = EACCES;
-        return -1;
+        return refuse_unresolved(newdirfd, linkpath, 1, "symlinkat");
     }
 
     char reason[512];
@@ -1509,9 +1595,7 @@ int linkat(int olddirfd, const char *oldpath,
     char reason[512];
 
     if (resolve_openat_path(olddirfd, oldpath, resolved_old) != 0) {
-        report_blocked(oldpath, "linkat", "path resolution failed");
-        errno = EACCES;
-        return -1;
+        return refuse_unresolved(olddirfd, oldpath, 1, "linkat");
     }
     if (check_path(resolved_old, 1, reason, sizeof(reason)) != 0) {
         report_blocked(oldpath, "linkat", reason);
@@ -1520,9 +1604,7 @@ int linkat(int olddirfd, const char *oldpath,
     }
 
     if (resolve_openat_path(newdirfd, newpath, resolved_new) != 0) {
-        report_blocked(newpath, "linkat", "path resolution failed");
-        errno = EACCES;
-        return -1;
+        return refuse_unresolved(newdirfd, newpath, 1, "linkat");
     }
     if (check_path(resolved_new, 1, reason, sizeof(reason)) != 0) {
         report_blocked(newpath, "linkat", reason);
@@ -1551,9 +1633,7 @@ int creat(const char *pathname, mode_t mode)
 
     char resolved[PATH_MAX];
     if (resolve_path(pathname, resolved) != 0) {
-        report_blocked(pathname, "creat", "path resolution failed");
-        errno = EACCES;
-        return -1;
+        return refuse_unresolved(AT_FDCWD, pathname, 1, "creat");
     }
 
     char reason[512];
@@ -1583,9 +1663,7 @@ int symlink(const char *target, const char *linkpath)
     /* Resolve the linkpath (where the symlink is created), always write. */
     char resolved[PATH_MAX];
     if (resolve_path(linkpath, resolved) != 0) {
-        report_blocked(linkpath, "symlink", "path resolution failed");
-        errno = EACCES;
-        return -1;
+        return refuse_unresolved(AT_FDCWD, linkpath, 1, "symlink");
     }
 
     char reason[512];
@@ -1650,9 +1728,7 @@ int link(const char *oldpath, const char *newpath)
     char reason[512];
 
     if (resolve_path(oldpath, resolved_old) != 0) {
-        report_blocked(oldpath, "link", "path resolution failed");
-        errno = EACCES;
-        return -1;
+        return refuse_unresolved(AT_FDCWD, oldpath, 1, "link");
     }
     if (check_path(resolved_old, 1, reason, sizeof(reason)) != 0) {
         report_blocked(oldpath, "link", reason);
@@ -1661,9 +1737,7 @@ int link(const char *oldpath, const char *newpath)
     }
 
     if (resolve_path(newpath, resolved_new) != 0) {
-        report_blocked(newpath, "link", "path resolution failed");
-        errno = EACCES;
-        return -1;
+        return refuse_unresolved(AT_FDCWD, newpath, 1, "link");
     }
     if (check_path(resolved_new, 1, reason, sizeof(reason)) != 0) {
         report_blocked(newpath, "link", reason);
@@ -2040,9 +2114,7 @@ int chdir(const char *path)
 
     char resolved[PATH_MAX];
     if (resolve_path(path, resolved) != 0) {
-        report_blocked(path, "chdir", "path resolution failed");
-        errno = EACCES;
-        return -1;
+        return refuse_unresolved(AT_FDCWD, path, 0, "chdir");
     }
 
     char reason[512];
@@ -2553,9 +2625,7 @@ int faccessat(int dirfd, const char *pathname, int amode, int flags)
 
     char resolved[PATH_MAX];
     if (resolve_openat_path(dirfd, pathname, resolved) != 0) {
-        report_blocked(pathname, "faccessat", "path resolution failed");
-        errno = EACCES;
-        return -1;
+        return refuse_unresolved(dirfd, pathname, (amode & W_OK) != 0, "faccessat");
     }
 
     int is_write = (amode & W_OK) ? 1 : 0;
@@ -2580,9 +2650,7 @@ ssize_t readlinkat(int dirfd, const char *pathname, char *buf, size_t bufsiz)
     char resolved[PATH_MAX];
     /* readlinkat reads the symlink itself — do not follow the final component. */
     if (resolve_openat_lstat_path(dirfd, pathname, resolved) != 0) {
-        report_blocked(pathname, "readlinkat", "path resolution failed");
-        errno = EACCES;
-        return -1;
+        return refuse_unresolved(dirfd, pathname, 0, "readlinkat");
     }
 
     char reason[512];
