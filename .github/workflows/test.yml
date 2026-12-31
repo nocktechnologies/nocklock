@@ -153,6 +153,22 @@ jobs:
         if: steps.changes.outputs.code == 'true'
         run: go test -race -count=20 ./internal/fence/network/netns/...
 
+      # A project below a world-writable folder is refused, so the suite gets a
+      # private TMPDIR under the home folder. A skipped Landlock test fails the
+      # step: the suite may not pass with the fence off.
+      - name: integration suite
+        if: steps.changes.outputs.code == 'true'
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          umask 022
+          suite_tmp="$(mktemp -d "$HOME/nocklock-integration-XXXXXX")"
+          TMPDIR="$suite_tmp" go test -v -tags=integration ./integration/ -count=1 | tee "$RUNNER_TEMP/integration.log"
+          if grep -E '^ *--- SKIP: TestLandlock' "$RUNNER_TEMP/integration.log"; then
+            echo "a Landlock test was skipped" >&2
+            exit 1
+          fi
+
       - name: fresh Linux init and wrapped shell
         if: steps.changes.outputs.code == 'true'
         run: |
