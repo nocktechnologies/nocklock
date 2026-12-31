@@ -708,6 +708,13 @@ static int refuse_unresolved(int dirfd, const char *pathname, int is_write,
     return -1;
 }
 
+/* is_symlink reports whether the last component of path is a symlink. */
+static int is_symlink(const char *path)
+{
+    char target[1];
+    return real_readlink && real_readlink(path, target, sizeof(target)) >= 0;
+}
+
 /*
  * without_trailing_slash returns path, or a copy in buf without its trailing
  * slashes. mkdir accepts "new/" for a directory that does not exist yet, while
@@ -1172,7 +1179,9 @@ int mkdir(const char *pathname, mode_t mode)
     char resolved[PATH_MAX];
     char trimmed[PATH_MAX];
     const char *target = without_trailing_slash(pathname, trimmed);
-    if (resolve_path(target, resolved) != 0) {
+    /* A resolved path that is still a symlink is a dangling one. */
+    if (resolve_path(target, resolved) != 0 ||
+        (target != pathname && is_symlink(resolved))) {
         return refuse_unresolved(AT_FDCWD, pathname, 1, "mkdir");
     }
 
@@ -1502,7 +1511,9 @@ int mkdirat(int dirfd, const char *pathname, mode_t mode)
     char resolved[PATH_MAX];
     char trimmed[PATH_MAX];
     const char *target = without_trailing_slash(pathname, trimmed);
-    if (resolve_openat_path(dirfd, target, resolved) != 0) {
+    /* A resolved path that is still a symlink is a dangling one. */
+    if (resolve_openat_path(dirfd, target, resolved) != 0 ||
+        (target != pathname && is_symlink(resolved))) {
         return refuse_unresolved(dirfd, pathname, 1, "mkdirat");
     }
 

@@ -90,6 +90,9 @@ func TestInterposerMissingParent(t *testing.T) {
 		Mode:       "read-write",
 		AllowPaths: []string{readOnly},
 		DenyPaths:  []string{filepath.Join(root, "denied"), filepath.Join(root, "denied-missing")},
+		// The listener counts an event before it acknowledges it, so a probe that
+		// waits for the ack cannot exit with its event still uncounted.
+		WaitForAck: true,
 	}
 
 	for _, tc := range []struct{ op, path, want string }{
@@ -134,6 +137,8 @@ func TestInterposerMissingParent(t *testing.T) {
 		{"opendirectory", outside, "EACCES"},
 		{"mkdir", filepath.Join(outside, "made") + "/", "EACCES"},
 		{"mkdir", "to-outside/made/", "EACCES"},
+		{"mkdir", "dangling/", "EACCES"},
+		{"mkdirat", "dangling/", "EACCES"},
 	} {
 		t.Run(tc.op+" "+filepath.Base(filepath.Dir(tc.path))+" "+tc.want, func(t *testing.T) {
 			before := h.reports.Load()
@@ -148,7 +153,7 @@ func TestInterposerMissingParent(t *testing.T) {
 			if tc.want == "EACCES" {
 				wantReports = 1
 			}
-			// The listener counts on its own goroutine; give it time to do so.
+			// On a stalled machine the ack wait can time out before the count.
 			deadline := time.Now().Add(2 * time.Second)
 			for h.reports.Load()-before < wantReports && time.Now().Before(deadline) {
 				time.Sleep(5 * time.Millisecond)
