@@ -93,7 +93,7 @@ func TestWrapOwnConfigPresetRecordsReportsCut(t *testing.T) {
 			if err != nil {
 				t.Fatalf("open event log: %v", err)
 			}
-			rows, err := logger.Query(logging.QueryOptions{})
+			rows, err := logger.Query(logging.QueryOptions{ByID: true, Limit: 10000}) // one row per blocked variable, so the default 100 may not reach the end
 			_ = logger.Close()
 			if err != nil {
 				t.Fatalf("query rows: %v", err)
