@@ -205,13 +205,15 @@ func TestLoadProfileGoose(t *testing.T) {
 	}
 }
 
-// The codex, gemini-cli and aider presets grant their own paths, the generic
+// Every preset but claude-code grants its own paths, the generic
 // config's named system read paths, /etc/gitconfig and /etc/ssl/openssl.cnf, and nothing else.
 func TestPresetSystemGrantsMatchDefaultConfig(t *testing.T) {
 	for name, own := range map[string][]string{
 		"codex":      {"~/.codex/", "~/.cache/"},
 		"gemini-cli": {"~/.gemini/"},
 		"aider":      {"~/.aider/"},
+		"opencode":   {"~/.config/opencode/", "~/.cache/opencode/"},
+		"goose":      {"~/.config/goose/", "~/.local/share/goose/", "~/.local/state/goose/"},
 	} {
 		cfg, err := LoadProfile(name)
 		if err != nil {

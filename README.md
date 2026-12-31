@@ -87,12 +87,13 @@ nocklock init --runtime aider
 nocklock init --runtime gemini-cli
 ```
 
-On Linux, these three presets grant the generic config's read-only system paths
-plus `/etc/gitconfig` and `/etc/ssl/openssl.cnf`. An agent installed in your home
+On Linux, these three presets, `opencode` and `goose` grant the generic config's
+read-only system paths plus `/etc/gitconfig` and `/etc/ssl/openssl.cnf`, so do
+not keep a token in `/etc/gitconfig`. An agent installed in your home
 folder, for example with `nvm` or `pipx`, also needs its folder in
-`filesystem.allow`. A config from v1.2.0 or earlier lacks the system paths, and
-`wrap` stops with "permission denied": run the `init` command with `--diff` and
-add the `filesystem.allow` lines it prints.
+`filesystem.allow`. A preset config from v1.2.0 or earlier lacks some of these
+paths, and `wrap`, `git` or `node` stops with "permission denied": run the `init`
+command with `--diff` and add the `filesystem.allow` lines it prints.
 
 The OpenCode and Goose presets (`init --runtime opencode` or `goose`) read
 exactly their own config directory, `~/.config/opencode` or `~/.config/goose`,

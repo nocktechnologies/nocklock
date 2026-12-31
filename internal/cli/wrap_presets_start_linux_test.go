@@ -61,13 +61,12 @@ func TestWrapOwnConfigPresetsStartCommands(t *testing.T) {
 	for _, tc := range []struct {
 		preset  string
 		profile bool // starts only with --profile, not from an init config
-		tools   bool // may open /etc/gitconfig and /etc/ssl/openssl.cnf, for git and node
 		allEtc  bool
 	}{
-		{preset: "claude-code", tools: true, allEtc: true},
-		{preset: "codex", tools: true},
-		{preset: "gemini-cli", tools: true},
-		{preset: "aider", tools: true},
+		{preset: "claude-code", allEtc: true},
+		{preset: "codex"},
+		{preset: "gemini-cli"},
+		{preset: "aider"},
 		{preset: "opencode", profile: true},
 		{preset: "goose", profile: true},
 	} {
@@ -90,16 +89,15 @@ func TestWrapOwnConfigPresetsStartCommands(t *testing.T) {
 			}
 
 			allowed := map[string][]string{
-				"ECHO_OK":  {"/bin/echo", "ECHO_OK"},
-				"SHELL_OK": {"/bin/sh", "-c", "echo SHELL_OK"},
+				"ECHO_OK":        {"/bin/echo", "ECHO_OK"},
+				"SHELL_OK":       {"/bin/sh", "-c", "echo SHELL_OK"},
+				"No commits yet": {"git", "status"},
+				"root:":          {"cat", "/etc/passwd"},
 			}
-			if tc.tools {
-				allowed["No commits yet"] = []string{"git", "status"}
-				if strings.HasPrefix(node, "/usr/") {
-					allowed["NODE_OK"] = []string{node, "-e", "console.log('NODE_OK')"}
-				} else {
-					t.Logf("node case not run: %s is outside the system folders", node)
-				}
+			if strings.HasPrefix(node, "/usr/") {
+				allowed["NODE_OK"] = []string{node, "-e", "console.log('NODE_OK')"}
+			} else {
+				t.Logf("node case not run: %s is outside the system folders", node)
 			}
 			for want, args := range allowed {
 				if out, err := run(append(slices.Clone(wrap), args...)...); err != nil || !strings.Contains(out, want) || strings.Contains(out, "cannot be preloaded") {
