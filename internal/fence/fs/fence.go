@@ -207,7 +207,15 @@ func (f *Fence) listen(ctx context.Context, capture func(net.Conn) connectionPee
 			}
 			return
 		}
-		for drain.Err() == nil && connectionWaiting(f.listener) {
+		for drain.Err() == nil {
+			waiting, err := connectionWaiting(f.listener)
+			if err != nil {
+				f.reportsCut.Store(true)
+				return
+			}
+			if !waiting {
+				return
+			}
 			conn, err := acceptWaiting(f.listener)
 			if err != nil {
 				f.reportsCut.Store(true)
@@ -221,26 +229,30 @@ func (f *Fence) listen(ctx context.Context, capture func(net.Conn) connectionPee
 }
 
 // connectionWaiting tells, without blocking, whether the listener's accept queue
-// holds a connection.
-func connectionWaiting(l net.Listener) bool {
+// holds a connection. An error means that it could not look.
+func connectionWaiting(l net.Listener) (bool, error) {
 	sc, ok := l.(syscall.Conn)
 	if !ok {
-		return false
+		return false, fmt.Errorf("listener %T has no file descriptor to poll", l)
 	}
 	raw, err := sc.SyscallConn()
 	if err != nil {
-		return false
+		return false, err
 	}
 	ready := 0
-	_ = raw.Control(func(fd uintptr) {
+	var pollErr error
+	err = raw.Control(func(fd uintptr) {
 		for {
-			ready, err = unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, 0)
-			if err != unix.EINTR {
+			ready, pollErr = unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, 0)
+			if pollErr != unix.EINTR {
 				return
 			}
 		}
 	})
-	return ready > 0
+	if err == nil {
+		err = pollErr
+	}
+	return ready > 0, err
 }
 
 // acceptWaiting accepts one connection that connectionWaiting has seen. The
@@ -256,8 +268,8 @@ func acceptWaiting(l net.Listener) (net.Conn, error) {
 // and sends parsed events to the channel until the connection ends or ctx is done.
 func (f *Fence) handleConn(ctx context.Context, conn net.Conn, ch chan<- FenceEvent, peer connectionPeer) {
 	defer conn.Close()
-	// Wake a blocked read when ctx is done.
-	defer context.AfterFunc(ctx, func() { _ = conn.SetReadDeadline(time.Now()) })()
+	// Wake a blocked read, or an ack write to a peer that never reads, when ctx is done.
+	defer context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })()
 	scanner := bufio.NewScanner(conn)
 	scanner.Buffer(make([]byte, 4096), 16*1024)
 	for scanner.Scan() {

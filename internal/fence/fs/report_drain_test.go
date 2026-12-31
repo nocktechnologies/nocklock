@@ -81,6 +81,7 @@ func TestListenDeliversReportsQueuedBeforeCancel(t *testing.T) {
 // A process that outlives the child can keep a connection open forever. The end
 // of the run must not wait for it past drainLimit, and must say so.
 func TestListenEndsAtDrainLimitWithOpenConnection(t *testing.T) {
+	t.Parallel()
 	f := newDrainFence(t)
 	defer sendReport(t, f).Close()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -90,5 +91,32 @@ func TestListenEndsAtDrainLimitWithOpenConnection(t *testing.T) {
 	}
 	if !f.ReportsCut() {
 		t.Error("ReportsCut is false after the drain limit cut a connection off")
+	}
+}
+
+// With WaitForAck a peer that never reads its acks fills the socket buffer and
+// blocks the ack write. The drain limit must end that write too.
+func TestListenEndsAtDrainLimitWithUnreadAcks(t *testing.T) {
+	t.Parallel()
+	const reports = 20000 // Far more acks than a socket buffer holds.
+	f := newDrainFence(t)
+	f.Config.WaitForAck = true
+	conn := sendReport(t, f)
+	defer conn.Close()
+	go func() {
+		line := []byte(`{"type":"fs","action":"blocked","path":"/x","operation":"open"}` + "\n")
+		for i := 1; i < reports; i++ {
+			if _, err := conn.Write(line); err != nil {
+				return // The listener gave up on this connection.
+			}
+		}
+	}()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got := collectReports(t, f.Listen(ctx)); got == 0 || got >= reports {
+		t.Errorf("delivered %d of %d reports; the unread acks should have blocked the rest", got, reports)
+	}
+	if !f.ReportsCut() {
+		t.Error("ReportsCut is false after the drain limit cut a blocked ack off")
 	}
 }

@@ -1280,6 +1280,9 @@ var wrapCmd = &cobra.Command{
 		}
 		eventsWg.Wait()
 		runReportsCut = fsFence != nil && fsFence.ReportsCut()
+		if runReportsCut {
+			logEvent(logging.EventFilePassed, "filesystem", "incomplete: the run ended before every report of a blocked file was read", false)
+		}
 
 		// Join the network proxy — including any in-flight look-back write — before
 		// writing session_end, so the signed close is the run's last row (not a
@@ -1336,10 +1339,13 @@ var wrapCmd = &cobra.Command{
 // writeRunSummary prints the closing line of a run that wrote session_end:
 // how many file_blocked and network_blocked rows the event log holds for the
 // session. It says "recorded" because the log does not see every attempt. If
-// the count cannot be read it prints nothing; it never changes the exit code.
-// With reportsCut it warns that rows may be missing and never says that nothing
-// was blocked.
+// the count cannot be read it prints no count; it never changes the exit code.
+// With reportsCut it first warns, in every case, that rows may be missing, and it
+// never says that nothing was blocked.
 func writeRunSummary(w io.Writer, logger *logging.Logger, sessionID string, reportsCut bool) {
+	if reportsCut {
+		fmt.Fprintln(w, "NockLock: warning: the run ended before every report of a blocked file was read; the record may be incomplete.")
+	}
 	s, err := logger.Stats(sessionID)
 	if err != nil {
 		return
@@ -1359,13 +1365,10 @@ func writeRunSummary(w io.Writer, logger *logging.Logger, sessionID string, repo
 			parts = append(parts, fmt.Sprintf("%d %s", c.n, c.plural))
 		}
 	}
-	if reportsCut {
-		fmt.Fprintln(w, "NockLock: warning: the run ended before every report of a blocked file was read; the record may be incomplete.")
-		if len(parts) == 0 {
+	if len(parts) == 0 {
+		if reportsCut {
 			return
 		}
-	}
-	if len(parts) == 0 {
 		fmt.Fprintln(w, "NockLock: this run recorded no blocked file or site.")
 		return
 	}

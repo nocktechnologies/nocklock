@@ -442,10 +442,11 @@ func TestWriteRunSummary(t *testing.T) {
 	// When reports were cut off, the line must not say that nothing was blocked.
 	var cut bytes.Buffer
 	writeRunSummary(&cut, logger, logTestNoEvents, true)
-	if want := "NockLock: warning: the run ended before every report of a blocked file was read; the record may be incomplete.\n"; cut.String() != want {
-		t.Errorf("reports cut: %q, want %q", cut.String(), want)
+	const cutWarning = "NockLock: warning: the run ended before every report of a blocked file was read; the record may be incomplete.\n"
+	if cut.String() != cutWarning {
+		t.Errorf("reports cut: %q, want %q", cut.String(), cutWarning)
 	}
-	// An unreadable log prints nothing.
+	// An unreadable log prints no count, but still the warning.
 	if err := logger.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -453,6 +454,10 @@ func TestWriteRunSummary(t *testing.T) {
 	writeRunSummary(&out, logger, logTestSession, false)
 	if out.Len() != 0 {
 		t.Errorf("closed log printed %q, want nothing", out.String())
+	}
+	writeRunSummary(&out, logger, logTestSession, true)
+	if out.String() != cutWarning {
+		t.Errorf("closed log, reports cut: %q, want %q", out.String(), cutWarning)
 	}
 }
 
