@@ -153,6 +153,31 @@ jobs:
         if: steps.changes.outputs.code == 'true'
         run: go test -race -count=20 ./internal/fence/network/netns/...
 
+      # A project below a world-writable folder is refused, so the suite gets a
+      # private TMPDIR under the home folder. A skipped or missing Landlock test
+      # fails the step: the suite may not pass with the fence off.
+      - name: integration suite
+        if: steps.changes.outputs.code == 'true'
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          umask 022
+          suite_tmp="$(mktemp -d "$HOME/nocklock-integration-XXXXXX")"
+          trap 'rm -rf "$suite_tmp"' EXIT
+          TMPDIR="$suite_tmp" go test -v -tags=integration ./integration/ -count=1 | tee "$RUNNER_TEMP/integration.log"
+          if grep -E '^ *--- SKIP: TestLandlock' "$RUNNER_TEMP/integration.log"; then
+            echo "a Landlock test was skipped" >&2
+            exit 1
+          fi
+          for name in TestLandlockBlocksWriteAfterChildClearsLDPreload \
+              TestLandlockBlocksAuditDirWriteAfterChildClearsLDPreload \
+              TestLandlockSecondAuditLogStopsNextWrap; do
+            grep -q "^--- PASS: $name " "$RUNNER_TEMP/integration.log" || {
+              echo "$name did not run and pass" >&2
+              exit 1
+            }
+          done
+
       - name: fresh Linux init and wrapped shell
         if: steps.changes.outputs.code == 'true'
         run: |
@@ -164,7 +189,7 @@ jobs:
         timeout-minutes: 5
         if: steps.changes.outputs.code == 'true'
         run: |
-          make build-fence-fs
+          make build-fence-fs VERSION=dev
           proof_bin="$HOME/.cache/nocklock-credential-proof"
           mkdir -p "$proof_bin"
           go build -o "$proof_bin/nocklock" ./cmd/nocklock

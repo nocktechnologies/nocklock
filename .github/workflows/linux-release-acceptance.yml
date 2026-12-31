@@ -8,11 +8,11 @@ on:
   workflow_dispatch:
     inputs:
       older_tag:
-        default: v0.16.0
+        default: v1.2.1
         required: true
         type: string
       older_run:
-        default: '40457208975'
+        default: '53021420653'
         required: true
         type: string
       newer_tag:
@@ -31,8 +31,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      OLDER_TAG: ${{ inputs.older_tag || 'v0.16.0' }}
-      OLDER_RUN: ${{ inputs.older_run || '40457208975' }}
+      OLDER_TAG: ${{ inputs.older_tag || 'v1.2.1' }}
+      OLDER_RUN: ${{ inputs.older_run || '53021420653' }}
       NEWER_TAG: ${{ inputs.newer_tag }}
       NEWER_RUN: ${{ inputs.newer_run }}
     steps:
@@ -110,7 +110,7 @@ jobs:
         version: ${{ inputs.newer_tag != '' && fromJSON('["older", "newer"]') || fromJSON('["older"]') }}
     # A network-only run produces no misleading newer-version evidence.
     env:
-      RELEASE_TAG: ${{ matrix.version == 'newer' && inputs.newer_tag || inputs.older_tag || 'v0.16.0' }}
+      RELEASE_TAG: ${{ matrix.version == 'newer' && inputs.newer_tag || inputs.older_tag || 'v1.2.1' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
