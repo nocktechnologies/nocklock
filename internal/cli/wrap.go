@@ -308,6 +308,7 @@ var wrapCmd = &cobra.Command{
 			runProxyDrainExceeded bool
 			stopProxyFn           func() error // set when a network proxy is created
 			joinWatchdog          func()       // set when a proxy watchdog is started
+			runReportsCut         bool         // some blocked-file reports were not read
 		)
 
 		// endSession writes the run's session_end and returns result, the run's
@@ -390,7 +391,7 @@ var wrapCmd = &cobra.Command{
 				}
 			}
 			if runSessionEnded {
-				writeRunSummary(cmd.ErrOrStderr(), logger, sessionID)
+				writeRunSummary(cmd.ErrOrStderr(), logger, sessionID, runReportsCut)
 			}
 		}()
 		// Log config loaded with project name.
@@ -1272,11 +1273,13 @@ var wrapCmd = &cobra.Command{
 		close(decisionDone)
 		decisionReaderWg.Wait()
 
-		// Cancel the fence context to stop the listener, then wait for event goroutine.
+		// Cancel the fence context: the listener delivers the reports the socket
+		// already holds, then closes the channel and ends the event goroutine.
 		if fsFenceCancel != nil {
 			fsFenceCancel()
 		}
 		eventsWg.Wait()
+		runReportsCut = fsFence != nil && fsFence.ReportsCut()
 
 		// Join the network proxy — including any in-flight look-back write — before
 		// writing session_end, so the signed close is the run's last row (not a
@@ -1334,7 +1337,9 @@ var wrapCmd = &cobra.Command{
 // how many file_blocked and network_blocked rows the event log holds for the
 // session. It says "recorded" because the log does not see every attempt. If
 // the count cannot be read it prints nothing; it never changes the exit code.
-func writeRunSummary(w io.Writer, logger *logging.Logger, sessionID string) {
+// With reportsCut it warns that rows may be missing and never says that nothing
+// was blocked.
+func writeRunSummary(w io.Writer, logger *logging.Logger, sessionID string, reportsCut bool) {
 	s, err := logger.Stats(sessionID)
 	if err != nil {
 		return
@@ -1352,6 +1357,12 @@ func writeRunSummary(w io.Writer, logger *logging.Logger, sessionID string) {
 			parts = append(parts, "1 "+c.one)
 		case c.n > 1:
 			parts = append(parts, fmt.Sprintf("%d %s", c.n, c.plural))
+		}
+	}
+	if reportsCut {
+		fmt.Fprintln(w, "NockLock: warning: the run ended before every report of a blocked file was read; the record may be incomplete.")
+		if len(parts) == 0 {
+			return
 		}
 	}
 	if len(parts) == 0 {
