@@ -80,7 +80,7 @@ func TestLandlockExecExplainsUngrantedProgram(t *testing.T) {
 			if err == nil {
 				t.Fatalf("program outside the fence ran:\n%s", out)
 			}
-			if !strings.Contains(out, "cannot start "+tc.program) || !strings.Contains(out, "add "+strconv.Quote(tc.entry)+" to filesystem.allow") {
+			if !strings.Contains(out, "cannot start "+strconv.Quote(tc.program)) || !strings.Contains(out, "add "+strconv.Quote(tc.entry)+" to filesystem.allow") {
 				t.Errorf("refusal does not name the program and the entry %q to add:\n%s", tc.entry, out)
 			}
 			if strings.Contains(out, "Usage:") {
@@ -92,10 +92,45 @@ func TestLandlockExecExplainsUngrantedProgram(t *testing.T) {
 		})
 	}
 
-	t.Run("granted script, ungranted interpreter", func(t *testing.T) {
-		out, err := run(t, interpreted, versions)
-		if err == nil || !strings.Contains(out, "first line (#!)") || strings.Contains(out, "does not allow that file") {
-			t.Errorf("refusal does not point at the interpreter: %v\n%s", err, out)
+	// The fence allows the program, so the refusal is about another file it
+	// needs. The text must name every cause that gets here, not only the fence.
+	noExec := filepath.Join(versions, "interpreter-without-x")
+	if err := os.WriteFile(noExec, []byte("#!/bin/sh\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	needsNoExec := filepath.Join(versions, "needs-interpreter-without-x")
+	newline := filepath.Join(versions, "new\nline")
+	for path, body := range map[string]string{needsNoExec: "#!" + noExec + "\n", newline: "#!" + interpreter + "\n"} {
+		if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	newlineLink := filepath.Join(home, ".local", "bin", "newline")
+	if err := os.Symlink(newline, newlineLink); err != nil {
+		t.Fatal(err)
+	}
+	newlineName := strconv.Quote(newlineLink) + " (a link to " + strconv.Quote(newline) + ")"
+	for _, tc := range []struct{ name, program, want string }{
+		{"ungranted interpreter", interpreted, strconv.Quote(interpreted)},
+		{"interpreter without execute permission", needsNoExec, strconv.Quote(needsNoExec)},
+		{"link to a name with a newline", newlineLink, newlineName},
+	} {
+		t.Run("granted program, "+tc.name, func(t *testing.T) {
+			out, err := run(t, tc.program, versions)
+			if err == nil || strings.Contains(out, "does not allow that file") {
+				t.Fatalf("want a refusal that does not blame the program's own path: %v\n%s", err, out)
+			}
+			for _, want := range []string{"cannot start " + tc.want + ": ", "first line (#!)", "loader", "filesystem.allow", "executable", "noexec"} {
+				if !strings.Contains(out, want) {
+					t.Errorf("refusal does not contain %q:\n%s", want, out)
+				}
+			}
+		})
+	}
+	t.Run("ungranted link to a name with a newline", func(t *testing.T) {
+		out, err := run(t, newlineLink)
+		if err == nil || !strings.Contains(out, "cannot start "+newlineName+": ") {
+			t.Errorf("want both names quoted: %v\n%s", err, out)
 		}
 	})
 }

@@ -114,28 +114,32 @@ func explainExecFailure(program string, err error, granted []landlock.PathRule, 
 	if err == nil {
 		return nil
 	}
+	// Quoted, so that a control character in a file name cannot forge a line.
+	failure := fmt.Errorf("cannot start %q: %w", program, err)
 	if len(granted) == 0 || !errors.Is(err, fs.ErrPermission) {
-		return fmt.Errorf("cannot start %s: %w", program, err)
+		return failure
 	}
 	// Landlock does not restrict symlink lookups, so this works inside the fence.
 	target, resolveErr := filepath.EvalSymlinks(program)
 	if resolveErr != nil {
-		return fmt.Errorf("cannot start %s: %w", program, err)
+		return failure
+	}
+	if target != filepath.Clean(program) {
+		failure = fmt.Errorf("cannot start %q (a link to %q): %w", program, target, err)
 	}
 	for _, rule := range granted {
 		if rule.Rights&landlock.RightExecute != 0 && (rule.Path == "/" || lexicalPathIsWithinDir(target, rule.Path)) {
-			return fmt.Errorf("cannot start %s: %w. The filesystem fence allows this file; if it is a script, filesystem.allow must also cover the program named on its first line (#!)", program, err)
+			// wrap has checked that the program itself is executable, so the
+			// refusal is most likely about the interpreter or the ELF loader.
+			return fmt.Errorf("%w. The filesystem fence allows this file, so the refusal is about something else, usually another file it needs.\nfix: a script needs the program on its first line (#!), a binary needs its loader (often in /lib64). Check that filesystem.allow covers that file, that it is executable, and that its disk is not mounted noexec", failure)
 		}
-	}
-	if target != filepath.Clean(program) {
-		program += " (a link to " + target + ")"
 	}
 	for _, deny := range denied {
 		if landlock.DeniedByConfig(target, []string{deny}) {
-			return fmt.Errorf("cannot start %s: %w. The filesystem fence always blocks %q (a built-in deny or a filesystem.deny entry), and wrap refuses a filesystem.allow entry for anything in it.\nfix: install the program in a folder outside it", program, err, deny)
+			return fmt.Errorf("%w. The filesystem fence always blocks %q (a built-in deny or a filesystem.deny entry), and wrap refuses a filesystem.allow entry for anything in it.\nfix: install the program in a folder outside it", failure, deny)
 		}
 	}
-	return fmt.Errorf("cannot start %s: %w. The filesystem fence does not allow that file.\nfix: to let the agent read and run it, add %q to filesystem.allow in .nock/config.toml, then run wrap again. An entry you add there does not widen a --profile preset", program, err, allowEntryFor(target, denied))
+	return fmt.Errorf("%w. The filesystem fence does not allow that file.\nfix: to let the agent read and run it, add %q to filesystem.allow in .nock/config.toml, then run wrap again. An entry you add there does not widen a --profile preset", failure, allowEntryFor(target, denied))
 }
 
 // allowEntryFor returns the filesystem.allow entry to suggest for a program: its
