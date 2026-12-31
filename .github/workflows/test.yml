@@ -164,7 +164,7 @@ jobs:
         timeout-minutes: 5
         if: steps.changes.outputs.code == 'true'
         run: |
-          make build-fence-fs
+          make build-fence-fs VERSION=dev
           proof_bin="$HOME/.cache/nocklock-credential-proof"
           mkdir -p "$proof_bin"
           go build -o "$proof_bin/nocklock" ./cmd/nocklock

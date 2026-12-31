@@ -396,7 +396,7 @@ jobs:
       # (findTrustedLibFenceFS accepts /usr/local/lib/nocklock/libfence_fs.so).
       - name: build and install the filesystem-fence interposer (libfence_fs.so)
         run: |
-          make build-fence-fs
+          make build-fence-fs VERSION=dev
           sudo mkdir -p /usr/local/lib/nocklock
           sudo install -m 0755 internal/fence/fs/interposer/libfence_fs.so \
             /usr/local/lib/nocklock/libfence_fs.so
@@ -463,7 +463,7 @@ jobs:
       - name: build and install the filesystem-fence interposer (libfence_fs.so)
         if: steps.changes.outputs.code == 'true'
         run: |
-          make build-fence-fs
+          make build-fence-fs VERSION=dev
           sudo mkdir -p /usr/local/lib/nocklock
           sudo install -m 0755 internal/fence/fs/interposer/libfence_fs.so \
             /usr/local/lib/nocklock/libfence_fs.so
@@ -514,7 +514,7 @@ jobs:
           EOF
           sudo chmod 0755 /usr/libexec/nocklock-egress-helper
           sudo -n /usr/libexec/nocklock-egress-helper check && echo "helper preflight OK"
-          make build-fence-fs
+          make build-fence-fs VERSION=dev
           sudo mkdir -p /usr/local/lib/nocklock
           sudo install -m 0755 internal/fence/fs/interposer/libfence_fs.so \
             /usr/local/lib/nocklock/libfence_fs.so
@@ -784,7 +784,7 @@ jobs:
           HELPER
           sudo chmod 0755 /usr/libexec/nocklock-egress-helper
           sudo -n /usr/libexec/nocklock-egress-helper check && echo "helper preflight OK"
-          make build-fence-fs
+          make build-fence-fs VERSION=dev
           sudo mkdir -p /usr/local/lib/nocklock
           sudo install -m 0755 internal/fence/fs/interposer/libfence_fs.so \
             /usr/local/lib/nocklock/libfence_fs.so
