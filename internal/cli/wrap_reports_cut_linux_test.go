@@ -23,6 +23,8 @@ const (
 	reportsCutRow = "incomplete: the run ended before every report of a blocked file was read"
 )
 
+var holderPID = regexp.MustCompile(`HOLDER_PID=(\d+)`)
+
 // Run as the wrapped child with holdReportArg, the test binary connects to the
 // fence's report socket and leaves the connection to a process that outlives it.
 func init() {
@@ -75,15 +77,13 @@ func TestWrapOwnConfigPresetRecordsReportsCut(t *testing.T) {
 			}
 			t.Setenv("XDG_STATE_HOME", state)
 			writeTestConfig(t, repo, "[filesystem]\nroot = \".\"\nlinux_enforcement = \"off\"\n\n[network]\nallow_all = true\n\n[syscall]\nenforcement = \"off\"\n")
-			named := false
 			run := func(args ...string) string {
 				t.Helper()
 				cmd := exec.Command(bin, args...)
 				cmd.Dir = repo
 				out, err := cmd.CombinedOutput()
 				// Read before a failed run ends the test, so the cleanup ends the helper on every way out.
-				if m := regexp.MustCompile(`HOLDER_PID=(\d+)`).FindSubmatch(out); m != nil {
-					named = true
+				if m := holderPID.FindSubmatch(out); m != nil {
 					pid, _ := strconv.Atoi(string(m[1]))
 					t.Cleanup(func() {
 						if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
@@ -97,7 +97,7 @@ func TestWrapOwnConfigPresetRecordsReportsCut(t *testing.T) {
 				return string(out)
 			}
 			out := run(append([]string{"wrap", "--"}, tc.child...)...)
-			if tc.cut && !named {
+			if tc.cut && !holderPID.MatchString(out) {
 				t.Errorf("the child did not name the process that held the connection:\n%s", out)
 			}
 			if got := strings.Contains(out, "the record may be incomplete"); got != tc.cut {
