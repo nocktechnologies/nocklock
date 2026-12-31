@@ -8,7 +8,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	fsfence "github.com/nocktechnologies/nocklock/internal/fence/fs"
@@ -40,6 +42,7 @@ func init() {
 	holder := exec.Command("/bin/sleep", "15")
 	holder.ExtraFiles = []*os.File{file}
 	fail(holder.Start())
+	os.Stdout.WriteString("HOLDER_PID=" + strconv.Itoa(holder.Process.Pid) + "\n") // the test ends it
 	os.Exit(0)
 }
 
@@ -82,6 +85,14 @@ func TestWrapOwnConfigPresetRecordsReportsCut(t *testing.T) {
 				return string(out)
 			}
 			out := run(append([]string{"wrap", "--"}, tc.child...)...)
+			if m := regexp.MustCompile(`HOLDER_PID=(\d+)`).FindStringSubmatch(out); m != nil {
+				pid, _ := strconv.Atoi(m[1])
+				if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+					t.Errorf("end the process that held the connection: %v", err)
+				}
+			} else if tc.cut {
+				t.Errorf("the child did not name the process that held the connection:\n%s", out)
+			}
 			if got := strings.Contains(out, "the record may be incomplete"); got != tc.cut {
 				t.Errorf("warning printed = %v, want %v:\n%s", got, tc.cut, out)
 			}
