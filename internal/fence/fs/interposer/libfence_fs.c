@@ -337,6 +337,17 @@ static int resolve_openat_path(int dirfd, const char *pathname, char *resolved)
     return resolve_path(fullpath, resolved);
 }
 
+/* O_TMPFILE contains O_DIRECTORY, so compare all of its bits. */
+static int is_tmpfile_open(int flags)
+{
+#ifdef O_TMPFILE
+    return (flags & O_TMPFILE) == O_TMPFILE;
+#else
+    (void)flags;
+    return 0;
+#endif
+}
+
 /*
  * is_write_open returns 1 if the open flags indicate a write operation.
  */
@@ -346,12 +357,7 @@ static int is_write_open(int flags)
         return 1;
     if ((flags & O_CREAT) || (flags & O_TRUNC) || (flags & O_APPEND))
         return 1;
-#ifdef O_TMPFILE
-    /* O_TMPFILE contains O_DIRECTORY, so compare all of its bits. */
-    if ((flags & O_TMPFILE) == O_TMPFILE)
-        return 1;
-#endif
-    return 0;
+    return is_tmpfile_open(flags);
 }
 
 /*
@@ -985,10 +991,7 @@ static int ensure_init(void)
 int open(const char *pathname, int flags, ...)
 {
     mode_t mode = 0;
-    int need_mode = (flags & O_CREAT);
-#ifdef O_TMPFILE
-    need_mode = need_mode || (flags & O_TMPFILE);
-#endif
+    int need_mode = (flags & O_CREAT) || is_tmpfile_open(flags);
     if (need_mode) {
         va_list ap;
         va_start(ap, flags);
@@ -1024,10 +1027,7 @@ int open(const char *pathname, int flags, ...)
 int openat(int dirfd, const char *pathname, int flags, ...)
 {
     mode_t mode = 0;
-    int need_mode = (flags & O_CREAT);
-#ifdef O_TMPFILE
-    need_mode = need_mode || (flags & O_TMPFILE);
-#endif
+    int need_mode = (flags & O_CREAT) || is_tmpfile_open(flags);
     if (need_mode) {
         va_list ap;
         va_start(ap, flags);
@@ -1281,10 +1281,7 @@ char *realpath(const char *path, char *resolved_path)
 int open64(const char *pathname, int flags, ...)
 {
     mode_t mode = 0;
-    int need_mode = (flags & O_CREAT);
-#ifdef O_TMPFILE
-    need_mode = need_mode || (flags & O_TMPFILE);
-#endif
+    int need_mode = (flags & O_CREAT) || is_tmpfile_open(flags);
     if (need_mode) {
         va_list ap;
         va_start(ap, flags);
@@ -1324,10 +1321,7 @@ int open64(const char *pathname, int flags, ...)
 int openat64(int dirfd, const char *pathname, int flags, ...)
 {
     mode_t mode = 0;
-    int need_mode = (flags & O_CREAT);
-#ifdef O_TMPFILE
-    need_mode = need_mode || (flags & O_TMPFILE);
-#endif
+    int need_mode = (flags & O_CREAT) || is_tmpfile_open(flags);
     if (need_mode) {
         va_list ap;
         va_start(ap, flags);

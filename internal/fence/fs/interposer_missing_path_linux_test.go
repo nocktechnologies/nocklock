@@ -3,9 +3,11 @@
 package fs
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -141,6 +143,19 @@ func TestInterposerMissingParent(t *testing.T) {
 		{"mkdirat", "dangling/", "EACCES"},
 	} {
 		t.Run(tc.op+" "+filepath.Base(filepath.Dir(tc.path))+" "+tc.want, func(t *testing.T) {
+			if tc.op == "tmpfile" && tc.want == "ok" {
+				// Not every file system has O_TMPFILE; ask this one without the fence.
+				control := exec.Command(bin, tc.op, tc.path)
+				control.Dir = root
+				out, err := control.CombinedOutput()
+				if err != nil {
+					t.Fatalf("control without the fence: %v\n%s", err, out)
+				}
+				switch string(out) {
+				case "ENOENT", fmt.Sprintf("errno=%d", syscall.EOPNOTSUPP), fmt.Sprintf("errno=%d", syscall.EISDIR):
+					t.Skipf("the file system of %s does not support O_TMPFILE: %s", root, out)
+				}
+			}
 			before := h.reports.Load()
 			cmd := exec.Command(bin, tc.op, tc.path)
 			cmd.Dir = root
