@@ -8,7 +8,7 @@ All notable changes to NockLock will be documented in this file.
 
 NockLock 1.2.1 repairs Linux. With the `codex`, `gemini-cli` and `aider` presets no command started. With `opencode`, `goose` and the plain config Git stopped at `/etc/gitconfig`, and with `claude-code` it could not create or add files in its own folder. All six presets and a new plain config now start their program, and `git init`, `git add` and `git commit` work in the project.
 
-The log no longer loses refusals at the end of a run. On a busy machine NockLock could refuse a read, miss its record and then say that nothing was blocked. The read itself stayed refused. NockLock now reads every report the program sent before it exited, for at most 5 seconds, and says so when that was not enough, on screen and in the signed log.
+The log no longer loses refusals that the program reported before it exited. On a busy machine NockLock could refuse a read, miss its record and then say that nothing was blocked. The read itself stayed refused. NockLock now reads every report the program sent before it exited, for at most 5 seconds, and says so when that was not enough, on screen and in the signed log. Refusals of a process that keeps running after the wrapped command has ended are still not recorded.
 
 When the fence refuses the program you asked `wrap` to run, for example an agent installed in your home folder, the error now names the entry to add to your config. For a program in a folder that the fence always blocks, it says so and asks you to install it elsewhere.
 
